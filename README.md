@@ -1,6 +1,6 @@
 # QR Shield — QR Code Security & Website Threat Intelligence Platform
 
-QR Shield is a privacy-first QR code security and website threat-intelligence platform built with **Python 3**, **Flask**, **OpenCV**, and **SQLite**. It combines a **Veriq-inspired 3D interactive investigation workspace** with **VirusTotal-style technical dossiers** powered by **Google Web Risk**, **abuse.ch URLhaus**, and an **SSRF-hardened passive website security inspector**.
+QR Shield is a privacy-first QR code security and website threat-intelligence platform built with **Python 3**, **Flask**, **OpenCV**, and **SQLite**. It combines a **Veriq-inspired 3D interactive investigation workspace** with **VirusTotal-style technical dossiers** powered by **VirusTotal API v3**, **abuse.ch URLhaus**, and an **SSRF-hardened passive website security inspector**.
 
 ---
 
@@ -17,7 +17,7 @@ QR Shield is a privacy-first QR code security and website threat-intelligence pl
   - Correctly classifies URLs, Wi-Fi configurations, vCard/MECARD contacts, phone/email URIs, dangerous schemes (`javascript:`, `data:`, `file:`), malformed URLs, and plain text.
   - Never automatically opens or navigates to decoded destinations.
 - **External Threat Intelligence**:
-  - **Google Web Risk Lookup API** (`MALWARE`, `SOCIAL_ENGINEERING`, `UNWANTED_SOFTWARE`) with `expireTime`-bounded caching.
+  - **VirusTotal API v3** (`GET /api/v3/urls/{id}` via `x-apikey` header; read-only lookup without auto-submission, caching + SQLite rate-limit guard respecting the non-commercial Public API limits of 4 requests/minute and 500 requests/day).
   - **abuse.ch URLhaus** read-only URL malware lookup (threat type, status, tags, payload metadata, blacklists).
   - Independent provider execution with explicit error categorization and zero fabricated results.
 - **SSRF-Hardened Passive Website Security Inspector**:
@@ -48,7 +48,7 @@ qr-shield/
 │   ├── qr_decoder.py           # Image validation & in-memory OpenCV QR decoding
 │   ├── url_analyzer.py         # Payload classification & structural URL heuristics
 │   ├── ssrf_guard.py           # SSRF protection, DNS checks & pinned-IP HTTP/TLS client
-│   ├── threat_intel.py         # Google Web Risk & abuse.ch URLhaus modular providers
+│   ├── threat_intel.py         # VirusTotal API v3 & abuse.ch URLhaus modular providers
 │   ├── website_inspector.py    # Passive TLS, security headers, DNS & RDAP inspector
 │   └── risk_engine.py          # Dual-score risk engine v2.0.0 & investigation orchestrator
 ├── static/
@@ -78,7 +78,7 @@ qr-shield/
 1. **Create your `.env` from `.env.example`** (if not already present) and set:
    ```env
    QR_SHIELD_SECRET=your-long-random-secret
-   GOOGLE_WEB_RISK_API_KEY=your_google_web_risk_api_key
+   VIRUSTOTAL_API_KEY=your_virustotal_api_key
    URLHAUS_AUTH_KEY=your_urlhaus_auth_key
    ```
 2. **Create and activate the virtual environment & install dependencies**:
@@ -102,6 +102,6 @@ qr-shield/
 
 ## Production Deployment Notes
 
-- Set `QR_SHIELD_SECRET`, `GOOGLE_WEB_RISK_API_KEY`, and `URLHAUS_AUTH_KEY` in your hosting provider's secret/environment configuration (never commit `.env`).
+- Set `QR_SHIELD_SECRET`, `VIRUSTOTAL_API_KEY` (non-commercial Public API), and `URLHAUS_AUTH_KEY` in your hosting provider's secret/environment configuration (never commit `.env`).
 - Set `QR_SHIELD_HTTPS=1` in production behind HTTPS so `SESSION_COOKIE_SECURE` is enabled.
 - Serve with a production WSGI server (e.g., `gunicorn` on Linux or `waitress` on Windows) rather than Flask's built-in development server.

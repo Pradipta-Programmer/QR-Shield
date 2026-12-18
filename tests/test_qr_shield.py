@@ -12,13 +12,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import qrcode
+import requests
 from PIL import Image
 
 from app import create_app
 from database.db import get_quarantined_legacy_count, init_db
 from modules.risk_engine import FORMULA_VERSION, evaluate_risk
 from modules.ssrf_guard import is_ip_public_and_safe, validate_public_url
-from modules.threat_intel import query_google_web_risk, query_urlhaus
+from modules.threat_intel import (
+    encode_virustotal_url_id,
+    query_urlhaus,
+    query_virustotal,
+    reset_in_memory_rate_limits,
+    run_threat_intelligence,
+)
 from modules.url_analyzer import analyze_payload
 
 
@@ -327,60 +334,289 @@ def test_ssrf_blocks_private_loopback_and_metadata_targets():
 
 
 # ---------------------------------------------------------------------------
-# 4. Google Web Risk & URLhaus Provider Tests (Part 12.C)
+# 4. VirusTotal API v3 & URLhaus Provider Tests
 # ---------------------------------------------------------------------------
 
-def test_google_web_risk_states(tmp_path: Path):
-    db_file = tmp_path / "cache.db"
+def test_virustotal_v3_states_and_caching(tmp_path: Path):
+    reset_in_memory_rate_limits()
+    db_file = tmp_path / "vt_cache.db"
     init_db(db_file)
 
-    # Missing key
-    res_missing = query_google_web_risk("https://example.com/", api_key="")
+    # Missing API key
+    res_missing = query_virustotal("https://example.com/", api_key="")
     assert res_missing["status"] == "not_configured"
     assert res_missing["configured"] is False
+    assert res_missing["error_category"] == "missing_credentials"
 
     # Invalid URL
-    res_bad = query_google_web_risk("not-a-url", api_key="dummy-key")
+    res_bad = query_virustotal("not-a-url", api_key="vt-test-key")
     assert res_bad["status"] == "skipped"
+    assert res_bad["verdict"] == "not_applicable"
 
-    # Match found + valid expireTime caching
-    future_iso = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
-    mock_match = MagicMock()
-    mock_match.status_code = 200
-    mock_match.json.return_value = {
-        "threat": {
-            "threatTypes": ["SOCIAL_ENGINEERING"],
-            "expireTime": future_iso,
+    # Malicious detection + x-apikey header + SQLite caching
+    expected_id = encode_virustotal_url_id("https://phish.example/")
+    mock_mal = MagicMock()
+    mock_mal.status_code = 200
+    mock_mal.json.return_value = {
+        "data": {
+            "id": expected_id,
+            "attributes": {
+                "last_analysis_stats": {
+                    "malicious": 6,
+                    "suspicious": 2,
+                    "harmless": 70,
+                    "undetected": 12,
+                    "timeout": 0,
+                },
+                "reputation": -45,
+                "categories": {"Forcepoint ThreatSeeker": "phishing"},
+                "last_analysis_date": 1766000000,
+                "last_final_url": "https://phish.example/login",
+                "title": "Fake Login",
+            },
         }
     }
-    with patch("modules.threat_intel.requests.get", return_value=mock_match) as mocked_get:
-        res_hit = query_google_web_risk("https://phish.example/", api_key="dummy-key", db_path=db_file)
+    with patch("modules.threat_intel.requests.get", return_value=mock_mal) as mocked_get:
+        res_hit = query_virustotal("https://phish.example/", api_key="vt-secret-abc", db_path=db_file)
         assert res_hit["status"] == "ok"
         assert res_hit["match_found"] is True
-        assert "SOCIAL_ENGINEERING" in res_hit["details"]["threat_types"]
-        # Second call uses cache within expireTime
-        res_cached = query_google_web_risk("https://phish.example/", api_key="dummy-key", db_path=db_file)
+        assert res_hit["verdict"] == "malicious"
+        assert res_hit["details"]["stats"]["malicious"] == 6
+        assert res_hit["details"]["stats"]["total_engines"] == 90
+        # Verify x-apikey header was sent (not query parameter)
+        call_headers = mocked_get.call_args.kwargs["headers"]
+        assert call_headers["x-apikey"] == "vt-secret-abc"
+        assert "vt-secret-abc" not in mocked_get.call_args.args[0]
+
+        # Second call hits SQLite cache without consuming an API call
+        res_cached = query_virustotal("https://phish.example/", api_key="vt-secret-abc", db_path=db_file)
         assert res_cached["details"]["cached"] is True
         assert mocked_get.call_count == 1
 
-    # Clean {} response
-    mock_clean = MagicMock()
-    mock_clean.status_code = 200
-    mock_clean.json.return_value = {}
-    with patch("modules.threat_intel.requests.get", return_value=mock_clean):
-        res_clean = query_google_web_risk("https://clean.example/", api_key="dummy-key")
-        assert res_clean["status"] == "ok"
-        assert res_clean["match_found"] is False
+    # Suspicious only
+    mock_susp = MagicMock()
+    mock_susp.status_code = 200
+    mock_susp.json.return_value = {
+        "data": {
+            "id": "susp-id",
+            "attributes": {
+                "last_analysis_stats": {"malicious": 0, "suspicious": 2, "harmless": 60, "undetected": 28, "timeout": 0}
+            },
+        }
+    }
+    with patch("modules.threat_intel.requests.get", return_value=mock_susp):
+        res_susp = query_virustotal("https://susp.example/", api_key="vt-secret-abc", db_path=db_file)
+        assert res_susp["status"] == "ok"
+        assert res_susp["match_found"] is True
+        assert res_susp["verdict"] == "suspicious"
 
-    # Rate limit 429 & key redaction check
+    # Harmless
+    mock_harmless = MagicMock()
+    mock_harmless.status_code = 200
+    mock_harmless.json.return_value = {
+        "data": {
+            "id": "ok-id",
+            "attributes": {
+                "last_analysis_stats": {"malicious": 0, "suspicious": 0, "harmless": 75, "undetected": 15, "timeout": 0}
+            },
+        }
+    }
+    with patch("modules.threat_intel.requests.get", return_value=mock_harmless):
+        res_harm = query_virustotal("https://example.com/", api_key="vt-secret-abc", db_path=db_file)
+        assert res_harm["status"] == "ok"
+        assert res_harm["match_found"] is False
+        assert res_harm["verdict"] == "harmless"
+
+    # 404 NotFound: distinct "not_found" / "not_indexed" status, never "harmless" or "undetected", cached safely
+    mock_404 = MagicMock()
+    mock_404.status_code = 404
+    with patch("modules.threat_intel.requests.get", return_value=mock_404) as mocked_404:
+        res_404 = query_virustotal("https://never-seen.example/", api_key="vt-secret-abc", db_path=db_file)
+        assert res_404["status"] == "not_found"
+        assert res_404["provider_available"] is True
+        assert res_404["match_found"] is False
+        assert res_404["verdict"] == "not_indexed"
+        assert res_404["details"]["not_found"] is True
+        assert res_404["details"]["note"] == "No existing VirusTotal report is available for this URL."
+
+        # Cached repeat 404 preserves not_found / not_indexed without consuming extra API call
+        res_404_cached = query_virustotal("https://never-seen.example/", api_key="vt-secret-abc", db_path=db_file)
+        assert res_404_cached["status"] == "not_found"
+        assert res_404_cached["verdict"] == "not_indexed"
+        assert res_404_cached["details"]["cached"] is True
+        assert mocked_404.call_count == 1
+
+    # 200 with zero total engines also treated as not_found / not_indexed
+    mock_zero = MagicMock()
+    mock_zero.status_code = 200
+    mock_zero.json.return_value = {
+        "data": {"id": "zero-id", "attributes": {"last_analysis_stats": {"malicious": 0, "suspicious": 0, "harmless": 0, "undetected": 0, "timeout": 0}}}
+    }
+    with patch("modules.threat_intel.requests.get", return_value=mock_zero):
+        res_zero = query_virustotal("https://zero-engines.example/", api_key="vt-secret-abc", enforce_rate_limit=False)
+        assert res_zero["status"] == "not_found"
+        assert res_zero["verdict"] == "not_indexed"
+
+    # 200 with undetected > 0 (engines actually ran) stays status="ok", verdict="undetected"
+    mock_undetected = MagicMock()
+    mock_undetected.status_code = 200
+    mock_undetected.json.return_value = {
+        "data": {"id": "undet-id", "attributes": {"last_analysis_stats": {"malicious": 0, "suspicious": 0, "harmless": 0, "undetected": 40, "timeout": 0}}}
+    }
+    with patch("modules.threat_intel.requests.get", return_value=mock_undetected):
+        res_undet = query_virustotal("https://undetected-engines.example/", api_key="vt-secret-abc", enforce_rate_limit=False)
+        assert res_undet["status"] == "ok"
+        assert res_undet["verdict"] == "undetected"
+
+
+def test_virustotal_error_handling_and_rate_limits(tmp_path: Path):
+    reset_in_memory_rate_limits()
+    db_file = tmp_path / "vt_limits.db"
+    init_db(db_file)
+
+    # Auth failures (401 & 403) + secret redaction
+    for status_code in (401, 403):
+        mock_auth = MagicMock()
+        mock_auth.status_code = status_code
+        mock_auth.json.return_value = {"error": {"message": "Invalid x-apikey: vt-secret-999"}}
+        with patch("modules.threat_intel.requests.get", return_value=mock_auth):
+            res = query_virustotal(f"https://auth-{status_code}.example/", api_key="vt-secret-999", enforce_rate_limit=False)
+            assert res["status"] == "error"
+            assert res["verdict"] == "unavailable"
+            assert res["error_category"] == "auth_error"
+            assert "vt-secret-999" not in (res["error_message"] or "")
+
+    # Upstream 429 & 5xx
     mock_429 = MagicMock()
     mock_429.status_code = 429
     mock_429.json.return_value = {"error": {"message": "Quota exceeded"}}
     with patch("modules.threat_intel.requests.get", return_value=mock_429):
-        res_429 = query_google_web_risk("https://rate.example/", api_key="secret-xyz-123")
+        res_429 = query_virustotal("https://rate429.example/", api_key="vt-key", enforce_rate_limit=False)
         assert res_429["status"] == "error"
         assert res_429["error_category"] == "rate_limited"
-        assert "secret-xyz-123" not in (res_429["error_message"] or "")
+
+    mock_503 = MagicMock()
+    mock_503.status_code = 503
+    mock_503.json.return_value = {"error": {"message": "Service unavailable"}}
+    with patch("modules.threat_intel.requests.get", return_value=mock_503):
+        res_503 = query_virustotal("https://err503.example/", api_key="vt-key", enforce_rate_limit=False)
+        assert res_503["status"] == "error"
+        assert res_503["error_category"] == "provider_unavailable"
+
+    # Timeout
+    with patch("modules.threat_intel.requests.get", side_effect=requests.Timeout("timed out")):
+        res_to = query_virustotal("https://timeout.example/", api_key="vt-key", enforce_rate_limit=False)
+        assert res_to["status"] == "error"
+        assert res_to["error_category"] == "timeout"
+
+    # Malformed JSON / missing stats
+    mock_bad_json = MagicMock()
+    mock_bad_json.status_code = 200
+    mock_bad_json.json.side_effect = ValueError("bad json")
+    with patch("modules.threat_intel.requests.get", return_value=mock_bad_json):
+        res_json = query_virustotal("https://badjson.example/", api_key="vt-key", enforce_rate_limit=False)
+        assert res_json["status"] == "error"
+        assert res_json["error_category"] == "invalid_response"
+
+    mock_bad_shape = MagicMock()
+    mock_bad_shape.status_code = 200
+    mock_bad_shape.json.return_value = {"data": {"attributes": {}}}
+    with patch("modules.threat_intel.requests.get", return_value=mock_bad_shape):
+        res_shape = query_virustotal("https://badshape.example/", api_key="vt-key", enforce_rate_limit=False)
+        assert res_shape["status"] == "error"
+        assert res_shape["error_category"] == "invalid_response"
+
+    # Enforce SQLite Public API per-minute rate limit (4 requests/min -> 5th blocked locally)
+    mock_ok = MagicMock()
+    mock_ok.status_code = 200
+    mock_ok.json.return_value = {
+        "data": {"id": "id", "attributes": {"last_analysis_stats": {"malicious": 0, "suspicious": 0, "harmless": 50, "undetected": 10, "timeout": 0}}}
+    }
+    with patch("modules.threat_intel.requests.get", return_value=mock_ok) as mocked_get:
+        for i in range(4):
+            r = query_virustotal(f"https://limit-{i}.example/", api_key="vt-key", db_path=db_file)
+            assert r["status"] == "ok"
+        r5 = query_virustotal("https://limit-4.example/", api_key="vt-key", db_path=db_file)
+        assert r5["status"] == "error"
+        assert r5["error_category"] == "rate_limited"
+        assert "4 requests/minute" in (r5["error_message"] or "")
+        assert mocked_get.call_count == 4
+
+
+def test_partial_provider_coverage_when_virustotal_fails(monkeypatch, tmp_path: Path):
+    db_file = tmp_path / "partial.db"
+    init_db(db_file)
+    monkeypatch.setenv("VIRUSTOTAL_API_KEY", "vt-key")
+    monkeypatch.setenv("URLHAUS_AUTH_KEY", "uh-key")
+
+    mock_vt_err = MagicMock()
+    mock_vt_err.status_code = 429
+    mock_vt_err.json.return_value = {"error": {"message": "Rate limited"}}
+
+    mock_uh_ok = MagicMock()
+    mock_uh_ok.status_code = 200
+    mock_uh_ok.json.return_value = {"query_status": "no_results"}
+
+    with patch("modules.threat_intel.requests.get", return_value=mock_vt_err), patch(
+        "modules.threat_intel.requests.post", return_value=mock_uh_ok
+    ):
+        ti = run_threat_intelligence("https://example.com/", db_path=db_file)
+        assert ti["providers_checked"] == 1
+        assert ti["providers_total"] == 2
+        assert ti["providers_unavailable"] == 1
+        assert ti["providers"]["virustotal"]["status"] == "error"
+        assert ti["providers"]["urlhaus"]["status"] == "ok"
+
+        rpt = evaluate_risk(analyze_payload("https://example.com/"), threat_intel=ti)
+        assert rpt["scan_status"] == "partial"
+        assert rpt["confidence_level"] == "Moderate"
+
+
+def test_virustotal_404_not_indexed_coverage_and_confidence(monkeypatch, tmp_path: Path):
+    db_file = tmp_path / "not_indexed.db"
+    init_db(db_file)
+    monkeypatch.setenv("VIRUSTOTAL_API_KEY", "vt-key")
+    monkeypatch.setenv("URLHAUS_AUTH_KEY", "uh-key")
+
+    mock_vt_404 = MagicMock()
+    mock_vt_404.status_code = 404
+
+    mock_uh_ok = MagicMock()
+    mock_uh_ok.status_code = 200
+    mock_uh_ok.json.return_value = {"query_status": "no_results"}
+
+    # Case 1: VT=404 (reachable, not indexed) + URLhaus=ok -> 1/2 assessed, 2/2 reachable, NOT High confidence
+    with patch("modules.threat_intel.requests.get", return_value=mock_vt_404), patch(
+        "modules.threat_intel.requests.post", return_value=mock_uh_ok
+    ):
+        ti = run_threat_intelligence("https://unindexed-clean.example/", db_path=db_file)
+        assert ti["providers_checked"] == 1
+        assert ti["providers_reachable"] == 2
+        assert ti["providers_not_indexed"] == 1
+        assert ti["providers_unavailable"] == 0
+
+        rpt = evaluate_risk(analyze_payload("https://unindexed-clean.example/"), threat_intel=ti)
+        assert rpt["providers_checked"] == 1
+        assert rpt["scan_status"] == "partial"
+        assert rpt["confidence_level"] == "Moderate"
+        assert "No existing VirusTotal report is available for this URL." in rpt["report"]["coverage"]["verdict_note"]
+        assert rpt["score"] == 0
+
+    # Case 2: VT=404 + URLhaus=unavailable -> 0/2 assessed -> Incomplete Assessment & Insufficient confidence
+    mock_uh_err = MagicMock()
+    mock_uh_err.status_code = 503
+    with patch("modules.threat_intel.requests.get", return_value=mock_vt_404), patch(
+        "modules.threat_intel.requests.post", return_value=mock_uh_err
+    ):
+        ti2 = run_threat_intelligence("https://unindexed-no-uh.example/", db_path=db_file)
+        assert ti2["providers_checked"] == 0
+        assert ti2["providers_reachable"] == 1
+        assert ti2["providers_unavailable"] == 1
+
+        rpt2 = evaluate_risk(analyze_payload("https://unindexed-no-uh.example/"), threat_intel=ti2)
+        assert rpt2["classification"] == "Incomplete Assessment"
+        assert rpt2["scan_status"] == "incomplete"
+        assert rpt2["confidence_level"] == "Insufficient"
 
 
 def test_urlhaus_states():
@@ -435,7 +671,7 @@ def test_dual_risk_engine_scoring_incomplete_and_deduplication():
     # Both providers clean + strong HTTPS/headers -> Low risk AND high separate Posture Score
     ti_clean = {
         "providers": {
-            "google_web_risk": {"status": "ok", "match_found": False, "checked_at": "now"},
+            "virustotal": {"status": "ok", "match_found": False, "verdict": "harmless", "details": {"stats": {"malicious": 0, "suspicious": 0, "harmless": 70, "undetected": 10, "total_engines": 80}}, "checked_at": "now"},
             "urlhaus": {"status": "ok", "match_found": False, "checked_at": "now"},
         },
         "providers_checked": 2,
@@ -471,7 +707,16 @@ def test_dual_risk_engine_scoring_incomplete_and_deduplication():
     # Confirmed threat by BOTH providers -> primary +75, corroboration +15 (avoid double-counting +150)
     ti_both_hit = {
         "providers": {
-            "google_web_risk": {"status": "ok", "match_found": True, "details": {"threat_types": ["MALWARE"]}, "checked_at": "now"},
+            "virustotal": {
+                "status": "ok",
+                "match_found": True,
+                "verdict": "malicious",
+                "details": {
+                    "stats": {"malicious": 5, "suspicious": 1, "harmless": 60, "undetected": 24, "total_engines": 90},
+                    "reputation": -30,
+                },
+                "checked_at": "now",
+            },
             "urlhaus": {"status": "ok", "match_found": True, "details": {"id": "12", "url_status": "online", "threat": "malware_download", "tags": []}, "checked_at": "now"},
         },
         "providers_checked": 2,

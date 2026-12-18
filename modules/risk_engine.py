@@ -16,7 +16,7 @@ FORMULA_VERSION = "2.0.0"
 
 HEURISTIC_DISCLAIMER = (
     "Assessment Notice: QR Shield combines deterministic URL heuristics, passive website "
-    "configuration checks, and external threat-intelligence lookups (Google Web Risk & "
+    "configuration checks, and external threat-intelligence lookups (VirusTotal API v3 & "
     "abuse.ch URLhaus). No automated assessment can guarantee a website is safe, and "
     "insufficient provider coverage is never treated as proof of safety."
 )
@@ -477,41 +477,86 @@ def evaluate_risk(
     # 4. Standard Web URL Scoring (Threat Intel + SSRF + Heuristics + Technical)
     # ------------------------------------------------------------------
     ti_providers = (threat_intel or {}).get("providers") or {}
-    gwr = ti_providers.get("google_web_risk") or {}
+    vt = ti_providers.get("virustotal") or {}
     uh = ti_providers.get("urlhaus") or {}
 
     providers_checked = int((threat_intel or {}).get("providers_checked", 0))
     providers_total = int((threat_intel or {}).get("providers_total", 2))
     providers_unavailable = int((threat_intel or {}).get("providers_unavailable", 2 - providers_checked))
+    providers_not_indexed = int(
+        (threat_intel or {}).get(
+            "providers_not_indexed",
+            1 if vt.get("status") == "not_found" else 0,
+        )
+    )
+    providers_reachable = int(
+        (threat_intel or {}).get(
+            "providers_reachable",
+            providers_checked + providers_not_indexed,
+        )
+    )
+    vt_not_indexed = vt.get("status") == "not_found"
 
     confirmed_threat_awarded = False
     confirmed_sources: list[str] = []
 
-    if gwr.get("status") == "ok" and gwr.get("match_found"):
-        t_types = gwr.get("details", {}).get("threat_types") or []
-        pts = 75 if not confirmed_threat_awarded else 15
-        confirmed_threat_awarded = True
-        confirmed_sources.append("Google Web Risk")
-        score += pts
-        findings.append(
-            _build_finding(
-                "gwr_threat_match",
-                f"Confirmed Threat Match: {', '.join(t_types) or 'Unsafe URL'}",
-                "Threat Intelligence",
-                "high",
-                pts,
-                "Google Web Risk flagged this exact URL on active phishing, malware, or unwanted-software threat lists.",
-                f"Threat types: {', '.join(t_types)} | Expires: {gwr.get('details', {}).get('expire_time') or 'N/A'}",
-                "Google Web Risk API",
-                gwr.get("checked_at") or now_str,
+    if vt.get("status") == "ok" and vt.get("match_found"):
+        vt_details = vt.get("details") or {}
+        vt_stats = vt_details.get("stats") or {}
+        mal_cnt = int(vt_stats.get("malicious", 0) or 0)
+        susp_cnt = int(vt_stats.get("suspicious", 0) or 0)
+        total_eng = int(vt_stats.get("total_engines", 0) or 0)
+        harmless_cnt = int(vt_stats.get("harmless", 0) or 0)
+        undetected_cnt = int(vt_stats.get("undetected", 0) or 0)
+
+        if mal_cnt > 0:
+            pts = 75 if not confirmed_threat_awarded else 15
+            confirmed_threat_awarded = True
+            confirmed_sources.append("VirusTotal")
+            score += pts
+            findings.append(
+                _build_finding(
+                    "virustotal_malicious",
+                    f"VirusTotal Malicious Detection ({mal_cnt}/{total_eng} engines)",
+                    "Threat Intelligence",
+                    "high",
+                    pts,
+                    (
+                        f"VirusTotal security engines reported malicious activity for this URL "
+                        f"({mal_cnt} malicious, {susp_cnt} suspicious, {harmless_cnt} harmless, "
+                        f"{undetected_cnt} undetected)."
+                    ),
+                    f"Malicious: {mal_cnt}/{total_eng} | Reputation: {vt_details.get('reputation')}",
+                    "VirusTotal API v3",
+                    vt.get("checked_at") or now_str,
+                )
             )
-        )
+        elif susp_cnt > 0:
+            pts = (45 if susp_cnt >= 2 else 35) if not confirmed_threat_awarded else 15
+            confirmed_sources.append("VirusTotal (Suspicious)")
+            score += pts
+            findings.append(
+                _build_finding(
+                    "virustotal_suspicious",
+                    f"VirusTotal Suspicious Flag ({susp_cnt}/{total_eng} engines)",
+                    "Threat Intelligence",
+                    "medium",
+                    pts,
+                    (
+                        f"VirusTotal engines flagged this URL as suspicious "
+                        f"({susp_cnt} suspicious, {harmless_cnt} harmless, {undetected_cnt} undetected)."
+                    ),
+                    f"Suspicious: {susp_cnt}/{total_eng} | Reputation: {vt_details.get('reputation')}",
+                    "VirusTotal API v3",
+                    vt.get("checked_at") or now_str,
+                )
+            )
 
     if uh.get("status") == "ok" and uh.get("match_found"):
         uh_details = uh.get("details") or {}
         url_status = str(uh_details.get("url_status") or "unknown").lower()
         base_uh_pts = 75 if url_status == "online" else 55
-        # Avoid double-counting full confirmed threat points if GWR already fired
+        # Avoid double-counting full confirmed threat points if VirusTotal already fired
         pts = base_uh_pts if not confirmed_threat_awarded else 15
         confirmed_threat_awarded = True
         confirmed_sources.append("URLhaus")
@@ -970,18 +1015,26 @@ def evaluate_risk(
             summary = band["summary"]
             scan_status = "partial"
             confidence_level = "Low"
-            verdict_note = "Threat intelligence feeds were unavailable; risk flagged from structural heuristics."
+            verdict_note = (
+                "No completed external reputation assessments (VirusTotal has no existing report; URLhaus unavailable); risk flagged from structural heuristics."
+                if vt_not_indexed
+                else "Threat intelligence feeds were unavailable; risk flagged from structural heuristics."
+            )
         else:
             classification_label = "Incomplete Assessment"
             level = "medium"
             color = "yellow"
             summary = (
-                "No external threat-intelligence providers responded successfully. "
+                "No completed threat-intelligence reputation assessments were available for this URL. "
                 "Insufficient evidence is available to declare this URL low risk."
             )
             scan_status = "incomplete"
             confidence_level = "Insufficient"
-            verdict_note = "Assessment incomplete: neither Google Web Risk nor URLhaus returned a valid response."
+            verdict_note = (
+                "Assessment incomplete: No existing VirusTotal report is available for this URL, and URLhaus did not return a valid assessment."
+                if vt_not_indexed
+                else "Assessment incomplete: neither VirusTotal nor URLhaus returned a completed reputation assessment."
+            )
     else:
         band = classify_threat_score(final_score)
         classification_label = band["label"]
@@ -993,15 +1046,21 @@ def evaluate_risk(
             confidence_level = "High"
         else:
             confidence_level = "Moderate"
-        verdict_note = (
-            f"Threat match corroborated by {', '.join(confirmed_sources)}."
-            if confirmed_sources
-            else "No known threats detected by the sources checked. This does not guarantee website safety."
-        )
+        if confirmed_sources:
+            verdict_note = f"Threat match corroborated by {', '.join(confirmed_sources)}."
+        elif vt_not_indexed:
+            verdict_note = (
+                f"No known threats detected by assessed source(s) ({providers_checked}/{providers_total}). "
+                "No existing VirusTotal report is available for this URL. This does not guarantee website safety."
+            )
+        else:
+            verdict_note = "No known threats detected by the sources checked. This does not guarantee website safety."
 
     coverage = {
         "confidence_level": confidence_level,
         "providers_checked": providers_checked,
+        "providers_reachable": providers_reachable,
+        "providers_not_indexed": providers_not_indexed,
         "providers_total": providers_total,
         "providers_unavailable": providers_unavailable,
         "usable_evidence_sources": usable_sources,
@@ -1012,19 +1071,28 @@ def evaluate_risk(
     }
 
     # Indicators grid
+    if confirmed_sources:
+        ti_ind_status = "fail"
+        ti_ind_detail = f"Matched: {', '.join(confirmed_sources)}"
+    elif providers_checked == 0:
+        ti_ind_status = "warn"
+        ti_ind_detail = (
+            "0/2 assessed (VirusTotal: no existing report)"
+            if vt_not_indexed
+            else "0/2 providers available"
+        )
+    elif vt_not_indexed:
+        ti_ind_status = "warn"
+        ti_ind_detail = f"{providers_checked}/{providers_total} assessed (VirusTotal: not indexed)"
+    else:
+        ti_ind_status = "pass"
+        ti_ind_detail = f"No matches ({providers_checked}/{providers_total} assessed)"
+
     indicators = [
         {
             "label": "Threat Intelligence",
-            "status": "fail" if confirmed_sources else ("warn" if providers_checked == 0 else "pass"),
-            "detail": (
-                f"Matched: {', '.join(confirmed_sources)}"
-                if confirmed_sources
-                else (
-                    "0/2 providers available"
-                    if providers_checked == 0
-                    else f"No matches ({providers_checked}/{providers_total} checked)"
-                )
-            ),
+            "status": ti_ind_status,
+            "detail": ti_ind_detail,
         },
         {
             "label": "Transport & TLS",
@@ -1074,6 +1142,7 @@ def evaluate_risk(
         checks=checks,
         confirmed_sources=confirmed_sources,
         providers_checked=providers_checked,
+        vt_not_indexed=vt_not_indexed,
         posture=posture,
     )
 
@@ -1100,6 +1169,7 @@ def _build_recommendations(
     checks: dict[str, Any],
     confirmed_sources: list[str],
     providers_checked: int,
+    vt_not_indexed: bool = False,
     posture: dict[str, Any],
 ) -> list[str]:
     recs: list[str] = []
@@ -1133,8 +1203,10 @@ def _build_recommendations(
             "The target website has weak technical security headers or TLS configuration; avoid sensitive transactions."
         )
     recs.append("Remember: a valid HTTPS padlock or high posture score only measures transport security, not site trustworthiness.")
-    if providers_checked == 1:
-        recs.append("Only 1 of 2 external threat-intelligence providers responded; re-run or verify from a second source for higher confidence.")
+    if vt_not_indexed:
+        recs.append("No existing VirusTotal report is available for this URL; unindexed destinations should still be verified manually.")
+    elif providers_checked == 1:
+        recs.append("Only 1 of 2 external threat-intelligence providers returned a completed assessment; verify independently for higher confidence.")
     return recs
 
 
@@ -1254,6 +1326,18 @@ def run_full_investigation(
                         p_val["details"]["note"] = f"[Final Redirect Destination] {p_val['details'].get('note', '')}"
                         threat_intel["providers"][p_key] = p_val
                 threat_intel["providers_list"] = list(threat_intel["providers"].values())
+                threat_intel["providers_checked"] = sum(
+                    1 for p in threat_intel["providers_list"] if p.get("status") == "ok"
+                )
+                threat_intel["providers_reachable"] = sum(
+                    1 for p in threat_intel["providers_list"] if p.get("status") in ("ok", "not_found")
+                )
+                threat_intel["providers_not_indexed"] = sum(
+                    1 for p in threat_intel["providers_list"] if p.get("status") == "not_found"
+                )
+                threat_intel["providers_unavailable"] = sum(
+                    1 for p in threat_intel["providers_list"] if p.get("status") in ("error", "not_configured")
+                )
                 threat_intel["any_match"] = True
 
     risk_report = evaluate_risk(

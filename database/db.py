@@ -89,6 +89,20 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
 
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS provider_rate_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                requested_ts REAL NOT NULL,
+                utc_day TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_rate_provider_ts ON provider_rate_log(provider, requested_ts)"
+        )
+
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS scans (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 owner_type TEXT NOT NULL DEFAULT 'legacy_quarantined',
@@ -731,3 +745,53 @@ def check_db_health(db_path: Path | str) -> bool:
             return row is not None and row[0] == 1
     except sqlite3.Error:
         return False
+
+
+def consume_rate_limit_slot(
+    db_path: Path | str,
+    *,
+    provider: str,
+    max_per_minute: int,
+    max_per_day: int,
+) -> tuple[bool, str | None]:
+    """Atomically check and consume a provider API rate-limit slot in SQLite."""
+    now_dt = datetime.now(timezone.utc)
+    now_ts = now_dt.timestamp()
+    minute_cutoff = now_ts - 60.0
+    prune_cutoff = now_ts - (2 * 86400.0)
+    today_str = now_dt.strftime("%Y-%m-%d")
+
+    conn = _connect(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM provider_rate_log WHERE provider = ? AND requested_ts < ?",
+            (provider, prune_cutoff),
+        )
+        min_count = conn.execute(
+            "SELECT COUNT(*) FROM provider_rate_log WHERE provider = ? AND requested_ts >= ?",
+            (provider, minute_cutoff),
+        ).fetchone()[0]
+        if int(min_count) >= max_per_minute:
+            conn.rollback()
+            return False, f"Public API per-minute limit reached ({max_per_minute} requests/minute)."
+
+        day_count = conn.execute(
+            "SELECT COUNT(*) FROM provider_rate_log WHERE provider = ? AND utc_day = ?",
+            (provider, today_str),
+        ).fetchone()[0]
+        if int(day_count) >= max_per_day:
+            conn.rollback()
+            return False, f"Public API daily quota limit reached ({max_per_day} requests/day)."
+
+        conn.execute(
+            "INSERT INTO provider_rate_log (provider, requested_ts, utc_day) VALUES (?, ?, ?)",
+            (provider, now_ts, today_str),
+        )
+        conn.commit()
+        return True, None
+    except sqlite3.Error:
+        conn.rollback()
+        return True, None
+    finally:
+        conn.close()

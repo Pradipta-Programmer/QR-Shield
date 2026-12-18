@@ -7,7 +7,7 @@
 {% set url_info = rpt.get('url_analysis', {}) %}
 {% set ti = rpt.get('threat_intel', {}) %}
 {% set ti_providers = ti.get('providers', {}) %}
-{% set gwr = ti_providers.get('google_web_risk', {}) %}
+{% set vt = ti_providers.get('virustotal', {}) %}
 {% set uh = ti_providers.get('urlhaus', {}) %}
 {% set ws = rpt.get('website_security', {}) %}
 {% set tls = ws.get('tls', {}) %}
@@ -39,11 +39,11 @@
 
 {% if scan.scan_status == 'incomplete' %}
   <div class="alert alert-warning" role="alert">
-    <strong>Incomplete Assessment:</strong> Neither external threat-intelligence provider responded during this scan. QR Shield does not classify unverified URLs as Low Risk / Safe.
+    <strong>Incomplete Assessment:</strong> No completed external threat-intelligence reputation assessments were available for this scan. QR Shield does not classify unverified URLs as Low Risk / Safe.
   </div>
 {% elif scan.scan_status == 'partial' %}
   <div class="alert alert-warning" role="alert">
-    <strong>Partial Provider Coverage:</strong> Only {{ scan.providers_checked }} of {{ scan.providers_total }} external threat-intelligence providers responded successfully. See the Threat Intelligence tab for details.
+    <strong>Partial Reputation Coverage:</strong> Only {{ scan.providers_checked }} of {{ scan.providers_total }} threat-intelligence providers returned a completed reputation assessment (unindexed or unavailable providers are excluded). See the Threat Intelligence tab for details.
   </div>
 {% endif %}
 
@@ -84,7 +84,8 @@
   <div class="result-overview">
     <div class="report-meta-pills">
       <span class="badge badge-info">Confidence: {{ scan.confidence_level }}</span>
-      <span class="badge badge-neutral">Coverage: {{ scan.providers_checked }}/{{ scan.providers_total }} Threat Providers</span>
+      <span class="badge badge-neutral">Assessed: {{ scan.providers_checked }}/{{ scan.providers_total }} Providers</span>
+      <span class="badge badge-neutral">Reachable: {{ coverage.get('providers_reachable', scan.providers_checked) }}/{{ scan.providers_total }}</span>
       <span class="badge badge-neutral">Sources: {{ coverage.get('usable_evidence_sources', 1) }}</span>
       <span class="badge badge-neutral">Type: {{ scan.content_type | replace('_', ' ') | title }}</span>
     </div>
@@ -177,7 +178,8 @@
       <ul class="kv-list">
         <li><span>Scan Status</span><strong>{{ scan.scan_status | title }}</strong></li>
         <li><span>Confidence Level</span><strong>{{ scan.confidence_level }}</strong></li>
-        <li><span>Threat Providers Checked</span><strong>{{ scan.providers_checked }} / {{ scan.providers_total }}</strong></li>
+        <li><span>Threat Providers Assessed</span><strong>{{ scan.providers_checked }} / {{ scan.providers_total }}</strong></li>
+        <li><span>Providers Reachable</span><strong>{{ coverage.get('providers_reachable', scan.providers_checked) }} / {{ scan.providers_total }}</strong></li>
         <li><span>Usable Evidence Sources</span><strong>{{ coverage.get('usable_evidence_sources', 1) }}</strong></li>
         <li><span>Scoring Formula</span><strong>v{{ rpt.get('formula_version', formula_version) }}</strong></li>
         <li><span>Security Posture Note</span><strong>{{ posture.get('note', 'N/A') }}</strong></li>
@@ -189,34 +191,43 @@
 <!-- Tab 2: Threat Intelligence -->
 <section class="report-panel hidden" id="tab-threat-intel" role="tabpanel">
   <div class="grid-2">
-    <!-- Google Web Risk Card -->
+    <!-- VirusTotal API v3 Card -->
     <article class="glass-card">
       <div class="card-title-row">
-        <h2>Google Web Risk API</h2>
-        {% if gwr.get('status') == 'ok' and gwr.get('match_found') %}
-          <span class="badge badge-red">Threat Match</span>
-        {% elif gwr.get('status') == 'ok' %}
-          <span class="badge badge-green">No Match</span>
-        {% elif gwr.get('status') == 'skipped' %}
+        <h2>VirusTotal API v3</h2>
+        {% if vt.get('status') == 'ok' and vt.get('verdict') == 'malicious' %}
+          <span class="badge badge-red">Malicious</span>
+        {% elif vt.get('status') == 'ok' and vt.get('verdict') == 'suspicious' %}
+          <span class="badge badge-yellow">Suspicious</span>
+        {% elif vt.get('status') == 'ok' and vt.get('verdict') == 'harmless' %}
+          <span class="badge badge-green">Harmless</span>
+        {% elif vt.get('status') == 'ok' %}
+          <span class="badge badge-info">Undetected</span>
+        {% elif vt.get('status') == 'not_found' %}
+          <span class="badge badge-neutral">Not Indexed</span>
+        {% elif vt.get('status') == 'skipped' %}
           <span class="badge badge-neutral">Not Applicable</span>
         {% else %}
           <span class="badge badge-yellow">Unavailable</span>
         {% endif %}
       </div>
+      {% set vt_d = vt.get('details', {}) %}
+      {% set vt_s = vt_d.get('stats', {}) %}
       <ul class="kv-list">
-        <li><span>Configured</span><strong>{{ 'Yes' if gwr.get('configured') else 'No' }}</strong></li>
-        <li><span>Request Status</span><strong>{{ gwr.get('status', 'not_run') }}</strong></li>
-        <li><span>Checked At</span><strong>{{ gwr.get('checked_at', 'N/A') }}</strong></li>
-        <li>
-          <span>Matched Threat Types</span>
-          <strong>{{ (gwr.get('details', {}).get('threat_types') or ['None']) | join(', ') }}</strong>
-        </li>
-        <li><span>Cache Expiration</span><strong>{{ gwr.get('details', {}).get('expire_time') or 'N/A' }}</strong></li>
+        <li><span>Configured</span><strong>{{ 'Yes' if vt.get('configured') else 'No' }}</strong></li>
+        <li><span>Provider Available</span><strong>{{ 'Yes' if (vt.get('status') in ('ok', 'not_found') or vt.get('provider_available')) else 'No' }}</strong></li>
+        <li><span>Request Status</span><strong>{{ vt.get('status', 'not_run') }}</strong></li>
+        <li><span>Verdict</span><strong>{{ vt.get('verdict', 'unavailable') | replace('_', ' ') | title }}</strong></li>
+        <li><span>Malicious / Suspicious</span><strong>{{ vt_s.get('malicious', 0) }} / {{ vt_s.get('suspicious', 0) }} (of {{ vt_s.get('total_engines', 0) }} engines)</strong></li>
+        <li><span>Harmless / Undetected</span><strong>{{ vt_s.get('harmless', 0) }} / {{ vt_s.get('undetected', 0) }}</strong></li>
+        <li><span>Reputation Score</span><strong>{{ vt_d.get('reputation') if vt_d.get('reputation') is not none else 'N/A' }}</strong></li>
+        <li><span>Last Analysis</span><strong>{{ vt_d.get('last_analysis_date') or 'N/A' }}</strong></li>
+        <li><span>Checked At</span><strong>{{ vt.get('checked_at', 'N/A') }}</strong></li>
       </ul>
-      {% if gwr.get('error_message') %}
-        <div class="alert alert-warning">{{ gwr.get('error_message') }}</div>
-      {% elif gwr.get('details', {}).get('note') %}
-        <p class="muted-text">{{ gwr.get('details', {}).get('note') }}</p>
+      {% if vt.get('error_message') %}
+        <div class="alert alert-warning">{{ vt.get('error_message') }}</div>
+      {% elif vt_d.get('note') %}
+        <p class="muted-text">{{ vt_d.get('note') }}</p>
       {% endif %}
     </article>
 
