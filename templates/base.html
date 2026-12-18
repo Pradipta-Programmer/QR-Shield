@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}QR Shield — QR Security & Threat Intelligence{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-cyan"></div>
+    <div class="ambient-orb orb-violet"></div>
+    <div class="bg-grid"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar" id="appSidebar" aria-label="Primary Navigation">
+      <div class="sidebar-top">
+        <a class="brand" href="{{ url_for('dashboard') }}">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+              <path d="M14 2L4 6.2V13.4C4 19.6 8.3 25.1 14 26.8C19.7 25.1 24 19.6 24 13.4V6.2L14 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <rect x="9.5" y="9.5" width="3.5" height="3.5" rx="0.6" stroke="currentColor" stroke-width="1.5"/>
+              <rect x="15" y="9.5" width="3.5" height="3.5" rx="0.6" stroke="currentColor" stroke-width="1.5"/>
+              <rect x="9.5" y="15" width="3.5" height="3.5" rx="0.6" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M15.5 15.5H18.5V18.5H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>QR Shield</strong>
+            <small>Threat Intel v2</small>
+          </span>
+        </a>
+        <button type="button" class="sidebar-close" id="sidebarClose" aria-label="Close navigation">&times;</button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <a href="{{ url_for('dashboard') }}" class="side-link {% if active_page == 'dashboard' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9635;</span>
+          <span>Dashboard</span>
+        </a>
+        <a href="{{ url_for('scanner') }}" class="side-link {% if active_page == 'scanner' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9641;</span>
+          <span>Scan QR</span>
+        </a>
+        <a href="{{ url_for('investigate') }}" class="side-link {% if active_page == 'investigate' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#8981;</span>
+          <span>Investigate URL</span>
+        </a>
+        <a href="{{ url_for('history') }}" class="side-link {% if active_page == 'history' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9776;</span>
+          <span>Scan History</span>
+        </a>
+        <a href="{{ url_for('threat_intel') }}" class="side-link {% if active_page == 'threat_intel' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9673;</span>
+          <span>Threat Intelligence</span>
+        </a>
+        <a href="{{ url_for('reports') }}" class="side-link {% if active_page == 'reports' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9782;</span>
+          <span>Security Reports</span>
+        </a>
+        <a href="{{ url_for('settings') }}" class="side-link {% if active_page == 'settings' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9881;</span>
+          <span>Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="{{ url_for('about') }}" class="side-link side-link-subtle {% if active_page == 'about' %}active{% endif %}">
+          <span class="side-icon" aria-hidden="true">&#9432;</span>
+          <span>Methodology &amp; Docs</span>
+        </a>
+
+        <div class="session-pill">
+          <div class="session-pill-head">
+            <span class="status-dot cyan"></span>
+            <strong>{{ auth_ctx.guest_label if auth_ctx else 'Anonymous Session' }}</strong>
+          </div>
+          <span class="session-sub">Ephemeral &bull; Session-Isolated</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Workspace Main Column -->
+    <div class="workspace-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="nav-toggle" id="navToggle" aria-label="Open navigation" aria-expanded="false">
+            <span></span><span></span><span></span>
+          </button>
+          <form action="{{ url_for('investigate') }}" method="POST" class="topbar-search">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input
+              type="text"
+              name="target_url"
+              placeholder="Investigate URL or domain (never auto-opened)..."
+              class="topbar-input"
+              aria-label="Quick URL Investigation"
+              required
+            >
+            <button type="submit" class="btn btn-primary btn-xs">Investigate</button>
+          </form>
+        </div>
+
+        <div class="topbar-right">
+          <a href="{{ url_for('scanner') }}" class="btn btn-secondary btn-sm">+ Scan QR</a>
+          <span class="badge badge-info">Session Isolated</span>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <div class="container">
+          {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+              <div class="flash-stack">
+                {% for category, message in messages %}
+                  <div class="alert alert-{{ category }}" role="status">
+                    <span>{{ message }}</span>
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endwith %}
+
+          {% block content %}{% endblock %}
+        </div>
+      </main>
+
+      <footer class="footer">
+        <div class="container footer-inner">
+          <div class="footer-brand">
+            <strong>QR Shield</strong> &mdash; Formula v{{ formula_version }}
+          </div>
+          <div class="footer-meta">
+            <span>Session-Isolated History</span>
+            <span class="dot">&bull;</span>
+            <span>SSRF Guard Active</span>
+            <span class="dot">&bull;</span>
+            <span>URLs Never Auto-Opened</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="sidebar-backdrop hidden" id="sidebarBackdrop"></div>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>

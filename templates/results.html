@@ -1,0 +1,424 @@
+{% extends "base.html" %}
+{% block title %}Investigation Report #{{ scan.id }} — QR Shield{% endblock %}
+
+{% set rpt = scan.report or {} %}
+{% set coverage = rpt.get('coverage', {}) %}
+{% set posture = rpt.get('posture', {}) %}
+{% set url_info = rpt.get('url_analysis', {}) %}
+{% set ti = rpt.get('threat_intel', {}) %}
+{% set ti_providers = ti.get('providers', {}) %}
+{% set gwr = ti_providers.get('google_web_risk', {}) %}
+{% set uh = ti_providers.get('urlhaus', {}) %}
+{% set ws = rpt.get('website_security', {}) %}
+{% set tls = ws.get('tls', {}) %}
+{% set dns = ws.get('dns', {}) %}
+{% set rdap = ws.get('rdap', {}) %}
+{% set headers_info = ws.get('headers', {}) %}
+{% set page_signals = ws.get('page_signals', {}) %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">
+      Threat Investigation Report #{{ scan.id }}
+      &bull; Source: {{ scan.source_type | replace('_', ' ') | title }}
+      &bull; Formula v{{ rpt.get('formula_version', formula_version) }}
+    </span>
+    <h1>{{ scan.domain if scan.domain else (scan.content_type | replace('_', ' ') | title) }}</h1>
+    <p class="muted-text">Assessed at {{ coverage.get('assessed_at', scan.scanned_at) }} &bull; Decoder: {{ scan.decode_method or 'QR Shield' }}</p>
+  </div>
+  <div class="header-actions">
+    <form action="{{ url_for('rescan', scan_id=scan.id) }}" method="POST" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary">Rescan</button>
+    </form>
+    <a href="{{ url_for('export_report', scan_id=scan.id) }}" class="btn btn-secondary">Export JSON</a>
+    <a href="{{ url_for('scanner') }}" class="btn btn-primary">New Scan</a>
+  </div>
+</div>
+
+{% if scan.scan_status == 'incomplete' %}
+  <div class="alert alert-warning" role="alert">
+    <strong>Incomplete Assessment:</strong> Neither external threat-intelligence provider responded during this scan. QR Shield does not classify unverified URLs as Low Risk / Safe.
+  </div>
+{% elif scan.scan_status == 'partial' %}
+  <div class="alert alert-warning" role="alert">
+    <strong>Partial Provider Coverage:</strong> Only {{ scan.providers_checked }} of {{ scan.providers_total }} external threat-intelligence providers responded successfully. See the Threat Intelligence tab for details.
+  </div>
+{% endif %}
+
+<!-- VirusTotal-Style Report Summary Header -->
+<section class="glass-card report-hero report-hero-{{ scan.color }}">
+  <div class="dual-gauges">
+    <div class="gauge-card">
+      <div class="score-ring-wrap">
+        <svg class="score-ring" viewBox="0 0 120 120" width="124" height="124" aria-label="Threat Risk Score {{ scan.risk_score }} out of 100">
+          <circle class="score-ring-bg" cx="60" cy="60" r="50"></circle>
+          <circle class="score-ring-fill score-ring-{{ scan.color }}" cx="60" cy="60" r="50" data-score="{{ scan.risk_score }}"></circle>
+        </svg>
+        <div class="score-ring-label">
+          <span class="score-number">{{ scan.risk_score }}</span>
+          <span class="score-max">RISK / 100</span>
+        </div>
+      </div>
+      <span class="badge badge-{{ scan.color }} badge-lg">{{ scan.classification }}</span>
+    </div>
+
+    <div class="gauge-card">
+      <div class="score-ring-wrap">
+        {% set p_score = scan.posture_score if scan.posture_score is not none else 0 %}
+        {% set p_color = 'green' if (scan.posture_score is not none and scan.posture_score >= 70) else ('yellow' if (scan.posture_score is not none and scan.posture_score >= 40) else 'red') %}
+        <svg class="score-ring" viewBox="0 0 120 120" width="124" height="124" aria-label="Website Security Posture Score">
+          <circle class="score-ring-bg" cx="60" cy="60" r="50"></circle>
+          <circle class="score-ring-fill score-ring-{{ p_color }}" cx="60" cy="60" r="50" data-score="{{ p_score }}"></circle>
+        </svg>
+        <div class="score-ring-label">
+          <span class="score-number">{% if scan.posture_score is not none %}{{ scan.posture_score }}{% else %}N/A{% endif %}</span>
+          <span class="score-max">POSTURE</span>
+        </div>
+      </div>
+      <span class="badge badge-neutral badge-lg">Tech: {{ posture.get('grade', 'N/A') }}</span>
+    </div>
+  </div>
+
+  <div class="result-overview">
+    <div class="report-meta-pills">
+      <span class="badge badge-info">Confidence: {{ scan.confidence_level }}</span>
+      <span class="badge badge-neutral">Coverage: {{ scan.providers_checked }}/{{ scan.providers_total }} Threat Providers</span>
+      <span class="badge badge-neutral">Sources: {{ coverage.get('usable_evidence_sources', 1) }}</span>
+      <span class="badge badge-neutral">Type: {{ scan.content_type | replace('_', ' ') | title }}</span>
+    </div>
+
+    <p class="result-summary">{{ scan.summary }}</p>
+    <p class="verdict-note"><strong>Assessment Note:</strong> {{ coverage.get('verdict_note', '') }}</p>
+
+    <div class="url-boxes">
+      <div class="extracted-box">
+        <div class="extracted-header">
+          <span>Original Destination / Payload (Inert Text &mdash; Never Auto-Opened)</span>
+          <button type="button" class="btn btn-secondary btn-xs" id="copyPayloadBtn" data-copy-target="extractedPayload">
+            Copy Payload
+          </button>
+        </div>
+        <code id="extractedPayload" class="extracted-code">{{ scan.extracted_url }}</code>
+      </div>
+
+      {% if scan.final_url and scan.final_url != scan.normalized_url %}
+        <div class="extracted-box">
+          <div class="extracted-header">
+            <span>Final Verified Destination (After Redirects &mdash; Inert Text)</span>
+          </div>
+          <code class="extracted-code">{{ scan.final_url }}</code>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<div class="disclaimer-box" role="note">
+  <strong>Notice:</strong> {{ disclaimer }}
+</div>
+
+<!-- 6 Interactive Investigation Report Tabs -->
+<div class="report-tabs" role="tablist" aria-label="Investigation Report Sections">
+  <button type="button" class="report-tab active" data-report-tab="overview" role="tab" aria-selected="true">1. Overview</button>
+  <button type="button" class="report-tab" data-report-tab="threat-intel" role="tab" aria-selected="false">2. Threat Intelligence</button>
+  <button type="button" class="report-tab" data-report-tab="security" role="tab" aria-selected="false">3. Security Analysis</button>
+  <button type="button" class="report-tab" data-report-tab="domain" role="tab" aria-selected="false">4. Domain Information</button>
+  <button type="button" class="report-tab" data-report-tab="evidence" role="tab" aria-selected="false">5. Evidence ({{ scan.findings | length }})</button>
+  <button type="button" class="report-tab" data-report-tab="recommendations" role="tab" aria-selected="false">6. Recommendations</button>
+</div>
+
+<!-- Tab 1: Overview -->
+<section class="report-panel" id="tab-overview" role="tabpanel">
+  <div class="indicators-grid">
+    {% for ind in scan.indicators %}
+      <div class="glass-card indicator-card indicator-{{ ind.status }}">
+        <div class="indicator-top">
+          <span class="indicator-label">{{ ind.label }}</span>
+          {% if ind.status == 'pass' %}
+            <span class="badge badge-green">Clean</span>
+          {% elif ind.status == 'warn' %}
+            <span class="badge badge-yellow">Warning</span>
+          {% elif ind.status == 'fail' %}
+            <span class="badge badge-red">Flagged</span>
+          {% else %}
+            <span class="badge badge-info">Info</span>
+          {% endif %}
+        </div>
+        <p class="indicator-detail">{{ ind.detail }}</p>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="grid-2 section">
+    <article class="glass-card">
+      <h2>Key Findings Summary</h2>
+      <div class="findings-list">
+        {% for item in scan.findings[:5] %}
+          <article class="finding-item finding-{{ item.severity }}">
+            <div class="finding-header">
+              <div>
+                <span class="finding-category">{{ item.source or item.category }}</span>
+                <h3>{{ item.title }}</h3>
+              </div>
+              <span class="badge {% if item.severity == 'high' %}badge-red{% elif item.severity == 'medium' %}badge-yellow{% else %}badge-info{% endif %}">
+                {% if item.points > 0 %}+{{ item.points }} pts{% else %}Info{% endif %}
+              </span>
+            </div>
+            <p class="finding-reason">{{ item.reason }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article class="glass-card">
+      <h2>Coverage &amp; Confidence</h2>
+      <ul class="kv-list">
+        <li><span>Scan Status</span><strong>{{ scan.scan_status | title }}</strong></li>
+        <li><span>Confidence Level</span><strong>{{ scan.confidence_level }}</strong></li>
+        <li><span>Threat Providers Checked</span><strong>{{ scan.providers_checked }} / {{ scan.providers_total }}</strong></li>
+        <li><span>Usable Evidence Sources</span><strong>{{ coverage.get('usable_evidence_sources', 1) }}</strong></li>
+        <li><span>Scoring Formula</span><strong>v{{ rpt.get('formula_version', formula_version) }}</strong></li>
+        <li><span>Security Posture Note</span><strong>{{ posture.get('note', 'N/A') }}</strong></li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<!-- Tab 2: Threat Intelligence -->
+<section class="report-panel hidden" id="tab-threat-intel" role="tabpanel">
+  <div class="grid-2">
+    <!-- Google Web Risk Card -->
+    <article class="glass-card">
+      <div class="card-title-row">
+        <h2>Google Web Risk API</h2>
+        {% if gwr.get('status') == 'ok' and gwr.get('match_found') %}
+          <span class="badge badge-red">Threat Match</span>
+        {% elif gwr.get('status') == 'ok' %}
+          <span class="badge badge-green">No Match</span>
+        {% elif gwr.get('status') == 'skipped' %}
+          <span class="badge badge-neutral">Not Applicable</span>
+        {% else %}
+          <span class="badge badge-yellow">Unavailable</span>
+        {% endif %}
+      </div>
+      <ul class="kv-list">
+        <li><span>Configured</span><strong>{{ 'Yes' if gwr.get('configured') else 'No' }}</strong></li>
+        <li><span>Request Status</span><strong>{{ gwr.get('status', 'not_run') }}</strong></li>
+        <li><span>Checked At</span><strong>{{ gwr.get('checked_at', 'N/A') }}</strong></li>
+        <li>
+          <span>Matched Threat Types</span>
+          <strong>{{ (gwr.get('details', {}).get('threat_types') or ['None']) | join(', ') }}</strong>
+        </li>
+        <li><span>Cache Expiration</span><strong>{{ gwr.get('details', {}).get('expire_time') or 'N/A' }}</strong></li>
+      </ul>
+      {% if gwr.get('error_message') %}
+        <div class="alert alert-warning">{{ gwr.get('error_message') }}</div>
+      {% elif gwr.get('details', {}).get('note') %}
+        <p class="muted-text">{{ gwr.get('details', {}).get('note') }}</p>
+      {% endif %}
+    </article>
+
+    <!-- URLhaus Card -->
+    <article class="glass-card">
+      <div class="card-title-row">
+        <h2>abuse.ch URLhaus</h2>
+        {% if uh.get('status') == 'ok' and uh.get('match_found') %}
+          <span class="badge badge-red">Malware Match</span>
+        {% elif uh.get('status') == 'ok' %}
+          <span class="badge badge-green">No Results</span>
+        {% elif uh.get('status') == 'skipped' %}
+          <span class="badge badge-neutral">Not Applicable</span>
+        {% else %}
+          <span class="badge badge-yellow">Unavailable</span>
+        {% endif %}
+      </div>
+      {% set uh_d = uh.get('details', {}) %}
+      <ul class="kv-list">
+        <li><span>Configured</span><strong>{{ 'Yes' if uh.get('configured') else 'No' }}</strong></li>
+        <li><span>Query Status</span><strong>{{ uh_d.get('query_status') or uh.get('status', 'not_run') }}</strong></li>
+        <li><span>URLhaus ID</span><strong>{{ uh_d.get('id') or 'N/A' }}</strong></li>
+        <li><span>URL Status</span><strong>{{ uh_d.get('url_status') or 'N/A' }}</strong></li>
+        <li><span>Threat Type</span><strong>{{ uh_d.get('threat') or 'N/A' }}</strong></li>
+        <li><span>Date Added</span><strong>{{ uh_d.get('date_added') or 'N/A' }}</strong></li>
+        <li><span>Tags</span><strong>{{ (uh_d.get('tags') or ['None']) | join(', ') }}</strong></li>
+        <li><span>Payloads Logged</span><strong>{{ (uh_d.get('payloads') or []) | length }}</strong></li>
+      </ul>
+      {% if uh.get('error_message') %}
+        <div class="alert alert-warning">{{ uh.get('error_message') }}</div>
+      {% elif uh_d.get('note') %}
+        <p class="muted-text">{{ uh_d.get('note') }}</p>
+      {% endif %}
+    </article>
+  </div>
+</section>
+
+<!-- Tab 3: Security Analysis -->
+<section class="report-panel hidden" id="tab-security" role="tabpanel">
+  <div class="alert alert-info" role="note">
+    <strong>Important Distinction:</strong> Technical security posture ({{ scan.posture_score if scan.posture_score is not none else 'N/A' }}/100) measures HTTPS, TLS, and HTTP headers. A well-configured website can still host phishing or malware.
+  </div>
+
+  <div class="grid-2">
+    <article class="glass-card">
+      <h2>HTTPS &amp; SSL/TLS Certificate</h2>
+      <ul class="kv-list">
+        <li><span>HTTPS Available</span><strong>{{ 'Yes' if tls.get('https_available') else 'No' }}</strong></li>
+        <li><span>Certificate Valid</span><strong>{{ 'Yes' if tls.get('cert_valid') else 'No / Unverified' }}</strong></li>
+        <li><span>Hostname Match</span><strong>{{ 'Matched' if tls.get('hostname_matched') else 'Unverified / Mismatch' }}</strong></li>
+        <li><span>TLS Version</span><strong>{{ tls.get('tls_version') or 'N/A' }}</strong></li>
+        <li><span>Cipher Suite</span><strong>{{ tls.get('cipher') or 'N/A' }}</strong></li>
+        <li><span>Issuer</span><strong>{{ tls.get('issuer') or 'N/A' }}</strong></li>
+        <li><span>Valid From</span><strong>{{ tls.get('not_before') or 'N/A' }}</strong></li>
+        <li><span>Expires On</span><strong>{{ tls.get('not_after') or 'N/A' }}</strong></li>
+        <li><span>Days Remaining</span><strong>{{ tls.get('days_remaining') if tls.get('days_remaining') is not none else 'N/A' }}</strong></li>
+      </ul>
+      {% if tls.get('error') %}
+        <p class="text-yellow">{{ tls.get('error') }}</p>
+      {% endif %}
+    </article>
+
+    <article class="glass-card">
+      <h2>HTTP Security Headers ({{ headers_info.get('present_count', 0) }}/{{ headers_info.get('total_checked', 6) }})</h2>
+      {% if headers_info.get('items') %}
+        <div class="header-checks">
+          {% for h in headers_info.get('items', []) %}
+            <div class="header-check-row">
+              <div>
+                <strong>{{ h.label }}</strong>
+                <span class="muted-text">{{ h.description }}</span>
+                {% if h.value %}
+                  <code class="header-val">{{ h.value }}</code>
+                {% endif %}
+              </div>
+              {% if h.present %}
+                <span class="badge badge-green">Present</span>
+              {% else %}
+                <span class="badge badge-yellow">Missing</span>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="muted-text">{{ ws.get('error') or 'Security headers were not retrieved for this payload.' }}</p>
+      {% endif %}
+    </article>
+  </div>
+</section>
+
+<!-- Tab 4: Domain Information -->
+<section class="report-panel hidden" id="tab-domain" role="tabpanel">
+  <div class="grid-2">
+    <article class="glass-card">
+      <h2>URL &amp; DNS Resolution</h2>
+      <ul class="kv-list">
+        <li><span>Hostname</span><strong>{{ url_info.get('hostname') or 'N/A' }}</strong></li>
+        <li><span>Registrable Domain</span><strong>{{ url_info.get('registrable_domain') or 'N/A' }}</strong></li>
+        <li><span>Subdomain Depth</span><strong>{{ url_info.get('subdomain_count', 0) }}</strong></li>
+        <li><span>Resolved IP(s)</span><strong>{{ (dns.get('ips') or ['Unavailable']) | join(', ') }}</strong></li>
+        <li><span>Reverse DNS (PTR)</span><strong>{{ dns.get('reverse_dns') or 'Unavailable' }}</strong></li>
+        <li><span>HTTP Status</span><strong>{{ ws.get('status_code') or 'N/A' }}</strong></li>
+        <li><span>Page Title (Passive)</span><strong>{{ page_signals.get('title') or 'Unavailable' }}</strong></li>
+        <li><span>Password Field Detected</span><strong>{{ 'Yes' if page_signals.get('has_password_field') else 'No' }}</strong></li>
+      </ul>
+    </article>
+
+    <article class="glass-card">
+      <h2>Domain Registration (RDAP)</h2>
+      {% if rdap.get('available') %}
+        <ul class="kv-list">
+          <li><span>Registrar</span><strong>{{ rdap.get('registrar') or 'Unknown' }}</strong></li>
+          <li><span>Registration Date</span><strong>{{ rdap.get('registration_date') or 'Unknown' }}</strong></li>
+          <li><span>Domain Age</span><strong>{{ rdap.get('domain_age_days') ~ ' days' if rdap.get('domain_age_days') is not none else 'Unknown' }}</strong></li>
+          <li><span>Expiration Date</span><strong>{{ rdap.get('expiration_date') or 'Unknown' }}</strong></li>
+          <li><span>Nameservers</span><strong>{{ (rdap.get('nameservers') or ['None']) | join(', ') }}</strong></li>
+        </ul>
+      {% else %}
+        <p class="muted-text">{{ rdap.get('note', 'RDAP information unavailable.') }}</p>
+      {% endif %}
+    </article>
+  </div>
+
+  <article class="glass-card section">
+    <h2>Verified Redirect Chain</h2>
+    {% if ws.get('redirect_chain') %}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Hop</th><th>Status</th><th>From</th><th>To (Inert)</th><th>Resolved IP</th></tr>
+          </thead>
+          <tbody>
+            {% for hop in ws.get('redirect_chain', []) %}
+              <tr>
+                <td class="mono-text">#{{ hop.hop }}</td>
+                <td><span class="badge badge-yellow">{{ hop.status_code }}</span></td>
+                <td class="url-cell"><code>{{ hop.from_url }}</code></td>
+                <td class="url-cell"><code>{{ hop.to_url }}</code></td>
+                <td class="mono-text">{{ hop.ip }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted-text">No HTTP redirects observed (or destination was not fetched).</p>
+    {% endif %}
+  </article>
+</section>
+
+<!-- Tab 5: Evidence Ledger -->
+<section class="report-panel hidden" id="tab-evidence" role="tabpanel">
+  <article class="glass-card">
+    <div class="card-title-row">
+      <h2>Complete Evidence Ledger</h2>
+      <span class="badge badge-neutral">{{ scan.findings | length }} finding(s)</span>
+    </div>
+    <div class="findings-list">
+      {% for item in scan.findings %}
+        <article class="finding-item finding-{{ item.severity }}">
+          <div class="finding-header">
+            <div>
+              <span class="finding-category">{{ item.source or 'QR Shield' }} &bull; {{ item.category }} &bull; {{ item.timestamp or scan.scanned_at }}</span>
+              <h3>{{ item.title }}</h3>
+            </div>
+            <span class="badge {% if item.severity == 'high' %}badge-red{% elif item.severity == 'medium' %}badge-yellow{% else %}badge-info{% endif %}">
+              {% if item.points > 0 %}+{{ item.points }} pts{% else %}0 pts{% endif %}
+            </span>
+          </div>
+          <p class="finding-reason">{{ item.reason }}</p>
+          <div class="finding-evidence"><span>Evidence:</span> <code>{{ item.evidence }}</code></div>
+        </article>
+      {% endfor %}
+    </div>
+  </article>
+</section>
+
+<!-- Tab 6: Recommendations -->
+<section class="report-panel hidden" id="tab-recommendations" role="tabpanel">
+  <div class="grid-2">
+    <article class="glass-card">
+      <h2>Actionable Safety Recommendations</h2>
+      <ul class="recommendations-list">
+        {% for rec in scan.recommendations %}
+          <li>{{ rec }}</li>
+        {% endfor %}
+      </ul>
+    </article>
+
+    <article class="glass-card">
+      <h2>Score Methodology &amp; Management</h2>
+      <p class="muted-text">
+        Threat Risk Score ({{ scan.risk_score }}/100) reflects confirmed threat-feed matches, SSRF checks, redirects, and structural URL heuristics. Security Posture Score ({% if scan.posture_score is not none %}{{ scan.posture_score }}/100{% else %}N/A{% endif %}) reflects HTTPS, TLS, and headers separately.
+      </p>
+      <div class="report-footer-actions">
+        <form action="{{ url_for('remove_scan', scan_id=scan.id) }}" method="POST" data-confirm="Delete Scan #{{ scan.id }} from your history?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="history">
+          <button type="submit" class="btn btn-danger btn-sm">Delete This Report</button>
+        </form>
+      </div>
+    </article>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Threat Intelligence — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">External Intelligence Feeds &amp; Telemetry</span>
+    <h1>Threat Intelligence Center</h1>
+    <p>Monitor configured reputation APIs and review threat indicators observed across your authorized scans.</p>
+  </div>
+  <a href="{{ url_for('investigate') }}" class="btn btn-primary">Investigate URL</a>
+</div>
+
+<div class="grid-3">
+  {% for prov in providers %}
+    <article class="glass-card">
+      <div class="card-title-row">
+        <h2>{{ prov.name }}</h2>
+        {% if prov.configured %}
+          <span class="badge badge-green">Configured</span>
+        {% else %}
+          <span class="badge badge-yellow">Unconfigured</span>
+        {% endif %}
+      </div>
+      <p class="muted-text">{{ prov.coverage }}</p>
+      <div class="kv-mini">
+        <span>Endpoint:</span> <code>{{ prov.endpoint }}</code>
+      </div>
+    </article>
+  {% endfor %}
+  <article class="glass-card">
+    <div class="card-title-row">
+      <h2>SSRF &amp; TLS Inspector</h2>
+      <span class="badge badge-info">Active</span>
+    </div>
+    <p class="muted-text">DNS-rebinding-safe HTTP headers, X.509 certificate chain verification, redirect tracking, and RDAP age checks.</p>
+    <div class="kv-mini">
+      <span>Your Flagged Scans:</span> <strong>{{ flagged_scans | length }} / {{ total_user_scans }}</strong>
+    </div>
+  </article>
+</div>
+
+<section class="glass-card section">
+  <div class="card-title-row">
+    <h2>Your Flagged &amp; Suspicious Destinations</h2>
+    <a href="{{ url_for('history') }}" class="btn btn-secondary btn-sm">Filter in History</a>
+  </div>
+  {% if flagged_scans %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>ID</th><th>Destination</th><th>Threat Score</th><th>Classification</th><th>Confidence</th><th>Report</th></tr>
+        </thead>
+        <tbody>
+          {% for scan in flagged_scans %}
+            <tr>
+              <td class="mono-text">#{{ scan.id }}</td>
+              <td class="url-cell"><code>{{ scan.extracted_url }}</code></td>
+              <td class="mono-text">{{ scan.risk_score }}/100</td>
+              <td><span class="badge badge-{{ scan.color }}">{{ scan.classification }}</span></td>
+              <td class="muted-text">{{ scan.confidence_level }}</td>
+              <td><a href="{{ url_for('results', scan_id=scan.id) }}" class="btn btn-secondary btn-xs">Open Report</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p>No moderate, high, or critical destinations flagged in your workspace yet.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

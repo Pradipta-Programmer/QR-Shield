@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — QR Shield Threat Intelligence{% endblock %}
+
+{% block content %}
+<section class="welcome-strip glass-card parallax-card">
+  <div class="welcome-copy">
+    <span class="eyebrow"><span class="pulse-dot"></span> Veriq-Style Investigation Workspace</span>
+    <h1>QR Shield Security Command Center</h1>
+    <p>
+      Active anonymous workspace (<strong>{{ auth_ctx.guest_label if auth_ctx else 'Guest' }}</strong>). Your scan history stays strictly isolated to this browser session.
+    </p>
+  </div>
+  <div class="welcome-actions">
+    <a href="{{ url_for('scanner') }}" class="btn btn-primary btn-lg">Scan QR Code</a>
+    <a href="{{ url_for('investigate') }}" class="btn btn-secondary btn-lg">Investigate URL</a>
+  </div>
+</section>
+
+<!-- Interactive 3D & Dual Investigation Stage -->
+<section class="dash-stage-grid section">
+  <article class="glass-card stage-card parallax-card">
+    <div class="stage-card-head">
+      <div>
+        <span class="eyebrow">3D QR Payload Inspector</span>
+        <h2>Upload or Camera-Scan a QR Code</h2>
+      </div>
+      <span class="badge badge-info">Zero Auto-Open</span>
+    </div>
+    <div class="stage-split">
+      <div class="qr-3d-scene" aria-hidden="true">
+        <div class="qr-3d-cube" id="qr3dCube">
+          <div class="cube-face face-front">
+            <div class="mini-qr-grid">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <div class="cube-face face-back"></div>
+          <div class="cube-face face-right"></div>
+          <div class="cube-face face-left"></div>
+          <div class="cube-face face-top"></div>
+          <div class="cube-face face-bottom"></div>
+        </div>
+        <div class="scan-ring-3d"></div>
+      </div>
+
+      <div class="stage-controls">
+        <p class="muted-text">
+          Decodes PNG, JPG, JPEG images in memory with OpenCV, validates destinations via SSRF Guard, and checks live threat feeds.
+        </p>
+        <form action="{{ url_for('scanner') }}" method="POST" enctype="multipart/form-data" class="quick-upload-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="quick-file-label">
+            <input type="file" name="qr_image" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required>
+            <span>Choose QR Image&hellip;</span>
+          </label>
+          <button type="submit" class="btn btn-primary">Decode &amp; Investigate</button>
+        </form>
+        <div class="quick-links-row">
+          <a href="{{ url_for('scanner') }}" class="inline-link">Open Full Upload &amp; Camera Scanner &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <article class="glass-card stage-card parallax-card">
+    <div class="stage-card-head">
+      <div>
+        <span class="eyebrow">3D Threat Telemetry Globe</span>
+        <h2>Investigate Any URL Directly</h2>
+      </div>
+      <span class="badge badge-violet">Passive Only</span>
+    </div>
+    <div class="globe-panel">
+      <canvas id="threatGlobeCanvas" width="320" height="220" aria-label="Interactive 3D threat intelligence globe"></canvas>
+      <div class="globe-overlay-form">
+        <form action="{{ url_for('investigate') }}" method="POST" class="stack-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="dashUrlInput" class="sr-only">Destination URL</label>
+          <input
+            type="text"
+            id="dashUrlInput"
+            name="target_url"
+            placeholder="https://suspicious-link.example/login"
+            class="input"
+            required
+          >
+          <button type="submit" class="btn btn-primary btn-block">Run Threat &amp; Security Check</button>
+        </form>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- Owner-Scoped KPI Cards -->
+<section class="stats-grid section">
+  <article class="glass-card stat-card">
+    <span class="stat-label">Your Total Scans</span>
+    <span class="stat-value">{{ stats.total_scans }}</span>
+    <span class="stat-foot">Avg Threat Score: {{ stats.average_score }} / 100</span>
+  </article>
+  <article class="glass-card stat-card stat-green">
+    <span class="stat-label">Low-Risk / Safe</span>
+    <span class="stat-value text-green">{{ stats.safe_scans }}</span>
+    <span class="stat-foot">{{ stats.low_pct }}% of your scans</span>
+  </article>
+  <article class="glass-card stat-card stat-yellow">
+    <span class="stat-label">Suspicious / Incomplete</span>
+    <span class="stat-value text-yellow">{{ stats.suspicious_scans }}</span>
+    <span class="stat-foot">{{ stats.medium_pct }}% (Guarded / Moderate)</span>
+  </article>
+  <article class="glass-card stat-card stat-red">
+    <span class="stat-label">High / Critical Risk</span>
+    <span class="stat-value text-red">{{ stats.malicious_scans }}</span>
+    <span class="stat-foot">{{ stats.high_pct }}% flagged dangerous</span>
+  </article>
+</section>
+
+<!-- Threat Distribution, Risk Trends, and Provider Health -->
+<section class="dash-analytics-grid section">
+  <article class="glass-card">
+    <div class="card-title-row">
+      <h2>Threat Distribution &amp; Trend</h2>
+      <span class="muted-text">Avg Posture: {{ stats.average_posture_score }} / 100</span>
+    </div>
+
+    {% if stats.total_scans > 0 %}
+      <div class="dist-bar-wrap">
+        <svg class="dist-bar-svg" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="Risk distribution chart">
+          <rect class="bar-bg" x="0" y="0" width="100" height="6" rx="1"></rect>
+          <rect class="bar-green" x="0" y="0" width="{{ stats.low_pct }}" height="6"></rect>
+          <rect class="bar-yellow" x="{{ stats.low_pct }}" y="0" width="{{ stats.medium_pct }}" height="6"></rect>
+          <rect class="bar-red" x="{{ stats.low_pct + stats.medium_pct }}" y="0" width="{{ stats.high_pct }}" height="6"></rect>
+        </svg>
+      </div>
+      <div class="dist-legend">
+        <span><i class="dot-swatch green"></i> Low ({{ stats.low_scans }})</span>
+        <span><i class="dot-swatch cyan"></i> Guarded ({{ stats.guarded_scans }})</span>
+        <span><i class="dot-swatch yellow"></i> Moderate / Incomplete ({{ stats.moderate_scans }})</span>
+        <span><i class="dot-swatch red"></i> High/Critical ({{ stats.high_scans + stats.critical_scans }})</span>
+      </div>
+
+      {% if stats.trend_series %}
+        <div class="trend-chart-wrap">
+          <span class="trend-caption">Recent Threat Risk Score Trend (Last {{ stats.trend_series | length }} scans)</span>
+          <div class="trend-bars">
+            {% for pt in stats.trend_series %}
+              <div class="trend-bar-col" title="Scan #{{ pt.id }}: {{ pt.risk_score }}/100 ({{ pt.classification }})">
+                <div class="trend-bar-track">
+                  <div
+                    class="trend-bar-fill {% if pt.risk_score >= 60 %}fill-red{% elif pt.risk_score >= 40 %}fill-yellow{% elif pt.risk_score >= 20 %}fill-cyan{% else %}fill-green{% endif %}"
+                    data-height="{{ [pt.risk_score, 6] | max }}"
+                  ></div>
+                </div>
+                <span class="trend-label">#{{ pt.id }}</span>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+    {% else %}
+      <div class="empty-state">
+        <p>No scans in your current workspace yet. Scan a QR code or investigate a URL to generate analytics.</p>
+      </div>
+    {% endif %}
+  </article>
+
+  <article class="glass-card">
+    <div class="card-title-row">
+      <h2>Threat Intel Providers</h2>
+      <a href="{{ url_for('threat_intel') }}" class="btn btn-secondary btn-xs">Details</a>
+    </div>
+    <div class="provider-list">
+      {% for prov in provider_status %}
+        <div class="provider-row">
+          <div>
+            <strong>{{ prov.name }}</strong>
+            <span class="provider-sub">{{ prov.coverage }}</span>
+          </div>
+          {% if prov.configured %}
+            <span class="badge badge-green">Configured</span>
+          {% else %}
+            <span class="badge badge-yellow">Missing Key</span>
+          {% endif %}
+        </div>
+      {% endfor %}
+      <div class="provider-row">
+        <div>
+          <strong>Website Security Inspector</strong>
+          <span class="provider-sub">SSRF-safe TLS, Security Headers &amp; RDAP</span>
+        </div>
+        <span class="badge badge-info">Active</span>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- Recent Activity -->
+<section class="glass-card section">
+  <div class="card-title-row">
+    <h2>Recent Investigation Activity</h2>
+    <a href="{{ url_for('history') }}" class="btn btn-secondary btn-sm">View Full History</a>
+  </div>
+
+  {% if stats.recent_scans %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Destination / Payload</th>
+            <th>Threat Score</th>
+            <th>Posture</th>
+            <th>Classification</th>
+            <th>Confidence</th>
+            <th>Timestamp</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in stats.recent_scans %}
+            <tr>
+              <td class="mono-text">#{{ item.id }}</td>
+              <td class="url-cell"><code title="{{ item.extracted_url }}">{{ item.extracted_url }}</code></td>
+              <td class="mono-text">{{ item.risk_score }} / 100</td>
+              <td class="mono-text">
+                {% if item.posture_score is not none %}{{ item.posture_score }} / 100{% else %}N/A{% endif %}
+              </td>
+              <td><span class="badge badge-{{ item.color }}">{{ item.classification }}</span></td>
+              <td class="muted-text">{{ item.confidence_level }}</td>
+              <td class="muted-text">{{ item.scanned_at }}</td>
+              <td class="actions-cell">
+                <a href="{{ url_for('results', scan_id=item.id) }}" class="btn btn-secondary btn-xs">Report</a>
+                <form action="{{ url_for('remove_scan', scan_id=item.id) }}" method="POST" class="inline-form" data-confirm="Delete Scan #{{ item.id }}?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="dashboard">
+                  <button type="submit" class="btn btn-danger btn-xs">Delete</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p>No recent activity in this session.</p>
+      <a href="{{ url_for('scanner') }}" class="btn btn-primary">Run First QR Scan</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

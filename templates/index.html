@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}QR Shield — AI-Assisted QR Code Phishing Detection{% endblock %}
+
+{% block content %}
+<section class="hero card-glow">
+  <div class="hero-content">
+    <div class="eyebrow">
+      <span class="pulse-dot"></span>
+      <span>Cybersecurity QR Inspection Engine</span>
+    </div>
+    <h1>Inspect QR Codes Before You Trust the Link</h1>
+    <p class="hero-subtitle">
+      QR phishing (<strong>quishing</strong>) hides malicious links inside everyday QR codes on posters,
+      invoices, parking meters, and emails. QR Shield decodes the image locally with OpenCV,
+      dissects the URL structure using transparent security heuristics, and computes a clear 0&ndash;100
+      risk report &mdash; without ever opening the destination link.
+    </p>
+    <div class="hero-actions">
+      <a href="{{ url_for('scanner') }}" class="btn btn-primary btn-lg">
+        Upload &amp; Scan QR Code
+      </a>
+      <a href="{{ url_for('dashboard') }}" class="btn btn-secondary btn-lg">
+        Open Security Dashboard
+      </a>
+    </div>
+    <div class="hero-stats-bar">
+      <div class="mini-stat">
+        <span class="mini-stat-value">{{ stats.total_scans }}</span>
+        <span class="mini-stat-label">Scans Logged</span>
+      </div>
+      <div class="mini-stat">
+        <span class="mini-stat-value text-green">{{ stats.low_risk_scans }}</span>
+        <span class="mini-stat-label">Low Risk</span>
+      </div>
+      <div class="mini-stat">
+        <span class="mini-stat-value text-yellow">{{ stats.medium_risk_scans }}</span>
+        <span class="mini-stat-label">Medium Risk</span>
+      </div>
+      <div class="mini-stat">
+        <span class="mini-stat-value text-red">{{ stats.high_risk_scans }}</span>
+        <span class="mini-stat-label">High Risk</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hero-visual">
+    <div class="scanner-preview-card">
+      <div class="scanner-preview-header">
+        <span class="badge badge-info">Zero Auto-Navigation</span>
+        <span class="mono-muted">LOCAL ANALYSIS</span>
+      </div>
+      <div class="qr-graphic" aria-hidden="true">
+        <div class="qr-corner tl"></div>
+        <div class="qr-corner tr"></div>
+        <div class="qr-corner bl"></div>
+        <div class="qr-scan-line"></div>
+        <div class="qr-matrix">
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <ul class="preview-checks">
+        <li><span class="status-dot green"></span> In-memory OpenCV decoding</li>
+        <li><span class="status-dot cyan"></span> 8+ transparent phishing heuristics</li>
+        <li><span class="status-dot yellow"></span> Shortener &amp; obfuscation detection</li>
+        <li><span class="status-dot red"></span> Brand spoofing &amp; IP host flags</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <h2>How QR Shield Works</h2>
+    <p>Every uploaded QR image passes through an isolated four-stage inspection pipeline.</p>
+  </div>
+  <div class="grid-4">
+    <article class="card step-card">
+      <div class="step-num">01</div>
+      <h3>Upload QR Image</h3>
+      <p>Upload a PNG, JPG, or JPEG image. Extension, file size (max 5 MB), and image headers are strictly verified in memory.</p>
+    </article>
+    <article class="card step-card">
+      <div class="step-num">02</div>
+      <h3>OpenCV Decoding</h3>
+      <p>OpenCV extracts the embedded text or URL without saving files permanently or sending data to third-party servers.</p>
+    </article>
+    <article class="card step-card">
+      <div class="step-num">03</div>
+      <h3>Heuristic Analysis</h3>
+      <p>The URL engine inspects protocol security, raw IP hosts, shorteners, subdomain depth, encoding tricks, and brand lookalikes.</p>
+    </article>
+    <article class="card step-card">
+      <div class="step-num">04</div>
+      <h3>Risk Report &amp; Log</h3>
+      <p>Review a transparent 0&ndash;100 risk score, detailed reasons, safety guidance, and local SQLite scan history.</p>
+    </article>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <h2>QR Phishing Security Tips</h2>
+    <p>Practical habits to stay safe when encountering QR codes online or in public spaces.</p>
+  </div>
+  <div class="grid-3">
+    <article class="card tip-card">
+      <h3>HTTPS Does Not Mean Safe</h3>
+      <p>Attackers routinely obtain free SSL/TLS certificates for phishing domains. Always check the actual registrable domain name, not just the padlock icon.</p>
+    </article>
+    <article class="card tip-card">
+      <h3>Watch for Physical Stickers</h3>
+      <p>Scammers paste malicious QR stickers over legitimate codes on parking meters, restaurant menus, and posters. Feel or inspect for tampering.</p>
+    </article>
+    <article class="card tip-card">
+      <h3>Distrust Hidden Shorteners</h3>
+      <p>URL shorteners inside QR codes obscure the real destination. Preview or inspect shortened links before opening them on your primary device.</p>
+    </article>
+    <article class="card tip-card">
+      <h3>Spot Subdomain Spoofing</h3>
+      <p>In <code>login.paypal.verify-account.tk</code>, the real domain is <code>verify-account.tk</code>, not PayPal. Read domains from right to left before the first slash.</p>
+    </article>
+    <article class="card tip-card">
+      <h3>Never Rush Logins or Payments</h3>
+      <p>Urgent QR prompts claiming suspended accounts, KYC updates, or missed deliveries are classic social engineering traps.</p>
+    </article>
+    <article class="card tip-card">
+      <h3>Verify Through Official Apps</h3>
+      <p>For banking or work portals, type the official address yourself or open the verified mobile app instead of scanning unsolicited QR codes.</p>
+    </article>
+  </div>
+</section>
+{% endblock %}

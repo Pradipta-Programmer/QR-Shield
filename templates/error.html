@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Error {{ status_code }} — QR Shield{% endblock %}
+
+{% block content %}
+<section class="glass-card empty-state error-card">
+  <span class="badge badge-red">HTTP {{ status_code }}</span>
+  <h1>{{ title }}</h1>
+  <p>{{ message }}</p>
+  <div class="hero-actions">
+    <a href="{{ url_for('dashboard') }}" class="btn btn-primary">Return to Dashboard</a>
+    <a href="{{ url_for('scanner') }}" class="btn btn-secondary">Open QR Scanner</a>
+  </div>
+</section>
+{% endblock %}

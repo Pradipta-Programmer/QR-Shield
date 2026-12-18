@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Investigate URL — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">Direct Threat &amp; Security Inspection</span>
+    <h1>Investigate a URL or Domain</h1>
+    <p>Submit a suspicious URL to inspect threat-intelligence feeds, URL structure, TLS configuration, security headers, and domain metadata.</p>
+  </div>
+</div>
+
+<div class="scanner-layout">
+  <section class="glass-card">
+    {% if error %}
+      <div class="alert alert-danger" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form action="{{ url_for('investigate') }}" method="POST" id="investigateForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-field">
+        <label for="targetUrlInput">Destination URL or Domain</label>
+        <input
+          type="text"
+          id="targetUrlInput"
+          name="target_url"
+          value="{{ prefill }}"
+          placeholder="https://example.com/verify-account"
+          class="input input-lg"
+          required
+        >
+        <span class="field-hint">QR Shield never executes webpage JavaScript or opens the destination in your browser.</span>
+      </div>
+
+      <div class="scan-progress hidden" id="investigateProgress">
+        <div class="progress-steps">
+          <span class="p-step active">1. URL Parsing</span>
+          <span class="p-step">2. SSRF Check</span>
+          <span class="p-step">3. Google Web Risk &amp; URLhaus</span>
+          <span class="p-step">4. TLS &amp; Headers</span>
+        </div>
+        <div class="progress-track"><div class="progress-bar-indeterminate"></div></div>
+      </div>
+
+      <div class="scanner-actions">
+        <button type="submit" class="btn btn-primary btn-lg" id="investigateBtn">
+          Start Passive Investigation
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="glass-card">
+    <h3>What Gets Evaluated</h3>
+    <ul class="checklist">
+      <li>
+        <strong>Reputation &amp; Malware Feeds</strong>
+        <span>Google Web Risk (`MALWARE`, `SOCIAL_ENGINEERING`, `UNWANTED_SOFTWARE`) and abuse.ch URLhaus.</span>
+      </li>
+      <li>
+        <strong>URL Obfuscation &amp; Spoofing</strong>
+        <span>Detects Punycode/IDN homographs, userinfo `@`, IP literals, shorteners, typosquatting, and brand impersonation.</span>
+      </li>
+      <li>
+        <strong>Website Technical Security</strong>
+        <span>Validates SSL/TLS certificates, HSTS, CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, and Permissions-Policy.</span>
+      </li>
+    </ul>
+  </aside>
+</div>
+{% endblock %}

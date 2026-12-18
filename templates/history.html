@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Scan History — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">Private Owner-Scoped Audit Log</span>
+    <h1>Your Scan History</h1>
+    <p>Search by URL or domain, filter by risk category or date, rescan destinations, export JSON reports, or delete records.</p>
+  </div>
+  <div class="header-actions">
+    <a href="{{ url_for('scanner') }}" class="btn btn-primary">New QR Scan</a>
+    {% if scans %}
+      <form action="{{ url_for('clear_history') }}" method="POST" class="inline-form" data-confirm="Clear all scan records in your current account/guest session?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger">Clear My History</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+<section class="glass-card filter-card">
+  <form action="{{ url_for('history') }}" method="GET" class="filter-form-4">
+    <div class="filter-field">
+      <label for="searchInput">Search URL or Domain</label>
+      <input
+        type="text"
+        id="searchInput"
+        name="q"
+        value="{{ search_query }}"
+        placeholder="e.g. paypal, example.com, 192.168..."
+        class="input"
+      >
+    </div>
+    <div class="filter-field">
+      <label for="riskSelect">Risk Classification</label>
+      <select id="riskSelect" name="risk" class="input">
+        <option value="" {% if not risk_filter %}selected{% endif %}>All Classifications</option>
+        <option value="Low" {% if risk_filter == 'Low' %}selected{% endif %}>Low (0&ndash;19)</option>
+        <option value="Guarded" {% if risk_filter == 'Guarded' %}selected{% endif %}>Guarded (20&ndash;39)</option>
+        <option value="Moderate" {% if risk_filter == 'Moderate' %}selected{% endif %}>Moderate (40&ndash;59)</option>
+        <option value="High" {% if risk_filter == 'High' %}selected{% endif %}>High (60&ndash;79)</option>
+        <option value="Critical" {% if risk_filter == 'Critical' %}selected{% endif %}>Critical (80&ndash;100)</option>
+        <option value="Incomplete Assessment" {% if risk_filter == 'Incomplete Assessment' %}selected{% endif %}>Incomplete Assessment</option>
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="dateInput">Date (UTC)</label>
+      <input type="date" id="dateInput" name="date" value="{{ date_filter }}" class="input">
+    </div>
+    <div class="filter-buttons">
+      <button type="submit" class="btn btn-primary">Filter</button>
+      <a href="{{ url_for('history') }}" class="btn btn-secondary">Reset</a>
+    </div>
+  </form>
+</section>
+
+<section class="glass-card section">
+  {% if scans %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Domain</th>
+            <th>Extracted Payload</th>
+            <th>Risk</th>
+            <th>Posture</th>
+            <th>Classification</th>
+            <th>Timestamp</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for scan in scans %}
+            <tr>
+              <td class="mono-text">#{{ scan.id }}</td>
+              <td class="mono-text">{{ scan.domain or '—' }}</td>
+              <td class="url-cell"><code title="{{ scan.extracted_url }}">{{ scan.extracted_url }}</code></td>
+              <td class="mono-text">{{ scan.risk_score }}/100</td>
+              <td class="mono-text">{% if scan.posture_score is not none %}{{ scan.posture_score }}/100{% else %}N/A{% endif %}</td>
+              <td><span class="badge badge-{{ scan.color }}">{{ scan.classification }}</span></td>
+              <td class="muted-text">{{ scan.scanned_at }}</td>
+              <td class="actions-cell">
+                <a href="{{ url_for('results', scan_id=scan.id) }}" class="btn btn-secondary btn-xs">Report</a>
+                <form action="{{ url_for('rescan', scan_id=scan.id) }}" method="POST" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn btn-secondary btn-xs">Rescan</button>
+                </form>
+                <a href="{{ url_for('export_report', scan_id=scan.id) }}" class="btn btn-secondary btn-xs">JSON</a>
+                <form action="{{ url_for('remove_scan', scan_id=scan.id) }}" method="POST" class="inline-form" data-confirm="Delete Scan #{{ scan.id }}?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="history">
+                  <button type="submit" class="btn btn-danger btn-xs">Delete</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <h3>No matching scan records</h3>
+      <p>
+        {% if search_query or risk_filter or date_filter %}
+          No scan records in your workspace matched those filter criteria.
+        {% else %}
+          Your current session has no stored scan records yet.
+        {% endif %}
+      </p>
+      <a href="{{ url_for('scanner') }}" class="btn btn-primary">Scan a QR Code</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

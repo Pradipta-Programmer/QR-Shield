@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Security Reports — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">VirusTotal-Style Investigation Archive</span>
+    <h1>Security Reports</h1>
+    <p>Detailed QR &amp; URL investigation dossiers belonging exclusively to your active session or account.</p>
+  </div>
+  <a href="{{ url_for('scanner') }}" class="btn btn-primary">+ New Investigation</a>
+</div>
+
+{% if scans %}
+  <div class="reports-grid">
+    {% for scan in scans %}
+      <article class="glass-card report-card-item">
+        <div class="report-card-top">
+          <span class="mono-text muted-text">Report #{{ scan.id }} &bull; {{ scan.scanned_at }}</span>
+          <span class="badge badge-{{ scan.color }}">{{ scan.classification }}</span>
+        </div>
+        <h3 class="report-domain">{{ scan.domain or (scan.content_type | replace('_', ' ') | title) }}</h3>
+        <code class="report-url-snippet">{{ scan.extracted_url }}</code>
+        <div class="report-card-metrics">
+          <div>
+            <span class="muted-text">Threat Risk</span>
+            <strong>{{ scan.risk_score }} / 100</strong>
+          </div>
+          <div>
+            <span class="muted-text">Tech Posture</span>
+            <strong>{% if scan.posture_score is not none %}{{ scan.posture_score }} / 100{% else %}N/A{% endif %}</strong>
+          </div>
+          <div>
+            <span class="muted-text">Confidence</span>
+            <strong>{{ scan.confidence_level }}</strong>
+          </div>
+        </div>
+        <div class="report-card-actions">
+          <a href="{{ url_for('results', scan_id=scan.id) }}" class="btn btn-primary btn-sm">Open Dossier</a>
+          <a href="{{ url_for('export_report', scan_id=scan.id) }}" class="btn btn-secondary btn-sm">Export JSON</a>
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="glass-card empty-state">
+    <h3>No security reports yet</h3>
+    <p>Scan a QR code or investigate a URL to generate your first detailed security report.</p>
+    <a href="{{ url_for('scanner') }}" class="btn btn-primary">Open QR Scanner</a>
+  </section>
+{% endif %}
+{% endblock %}

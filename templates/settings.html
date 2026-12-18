@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Settings — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">Privacy, Session &amp; Provider Configuration</span>
+    <h1>Workspace Settings</h1>
+    <p>Manage your isolated account or guest session and inspect API readiness without exposing secrets.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <section class="glass-card">
+    <h2>Active Privacy &amp; Session Isolation</h2>
+    <ul class="kv-list">
+      <li><span>Mode</span><strong>Anonymous Guest Session</strong></li>
+      <li><span>Session Tag</span><strong>{{ auth_ctx.guest_label if auth_ctx else 'Guest' }}</strong></li>
+      <li><span>Persistence</span><strong>Ephemeral Browser Session Only</strong></li>
+      <li><span>Session Scans</span><strong>{{ stats.total_scans }}</strong></li>
+    </ul>
+    <p class="muted-text section">
+      Guest scan history is isolated to this browser session cookie and is never visible in Incognito or other users' sessions.
+    </p>
+    <div class="header-actions section">
+      <form action="{{ url_for('reset_guest') }}" method="POST" class="inline-form" data-confirm="Wipe all scans in this guest session and rotate the session token?" data-clear-storage="true">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger btn-sm">Wipe &amp; Rotate Guest Session</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="glass-card">
+    <h2>Threat Intelligence Environment</h2>
+    <p class="muted-text">Credentials are loaded server-side from the root <code>.env</code> file and are never sent to the browser.</p>
+    <div class="provider-list section">
+      {% for prov in provider_status %}
+        <div class="provider-row">
+          <div>
+            <strong>{{ prov.name }}</strong>
+            <span class="provider-sub">{{ prov.endpoint }}</span>
+          </div>
+          {% if prov.configured %}
+            <span class="badge badge-green">Configured</span>
+          {% else %}
+            <span class="badge badge-yellow">Missing Key</span>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="disclaimer-box">
+      <strong>Legacy Record Quarantine:</strong> {{ quarantined_legacy_count }} pre-isolation record(s) are safely quarantined in SQLite and inaccessible to all guest and user accounts.
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Scan QR — QR Shield{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="eyebrow">QR Payload Extraction &amp; Threat Investigation</span>
+    <h1>QR Code Security Scanner</h1>
+    <p>Upload a QR image or use your device camera. Decoded URLs are investigated passively and never opened automatically.</p>
+  </div>
+</div>
+
+<div class="scanner-layout">
+  <section class="glass-card scanner-card">
+    {% if error %}
+      <div class="alert alert-danger" role="alert">
+        <strong>Scan Rejected:</strong> {{ error }}
+      </div>
+    {% endif %}
+
+    <div class="mode-tabs" role="tablist" aria-label="QR Input Mode">
+      <button type="button" class="mode-tab active" data-mode-tab="upload" role="tab" aria-selected="true">
+        Upload Image
+      </button>
+      <button type="button" class="mode-tab" data-mode-tab="camera" role="tab" aria-selected="false">
+        Camera Scanner
+      </button>
+    </div>
+
+    <!-- Upload Panel -->
+    <div class="mode-panel" id="modePanelUpload">
+      <form action="{{ url_for('scanner') }}" method="POST" enctype="multipart/form-data" id="scanForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <input
+            type="file"
+            name="qr_image"
+            id="qrImageInput"
+            accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+            class="file-input-hidden"
+            required
+          >
+          <div class="dropzone-empty" id="dropzoneEmpty">
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
+                <rect x="6" y="6" width="14" height="14" rx="2" stroke="currentColor" stroke-width="2.2"/>
+                <rect x="28" y="6" width="14" height="14" rx="2" stroke="currentColor" stroke-width="2.2"/>
+                <rect x="6" y="28" width="14" height="14" rx="2" stroke="currentColor" stroke-width="2.2"/>
+                <path d="M29 29H35V35H29V29Z" fill="currentColor"/>
+                <path d="M37 37H42V42H37" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M29 39H33" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <h3>Drag &amp; drop a QR code image here</h3>
+            <p>or click to browse from your device</p>
+            <span class="file-constraints">PNG, JPG, JPEG &bull; Max 5 MB &bull; In-memory decoding</span>
+          </div>
+
+          <div class="dropzone-preview hidden" id="dropzonePreview">
+            <img id="previewImg" alt="Selected QR code preview">
+            <div class="preview-meta">
+              <span id="previewFilename" class="mono-text"></span>
+              <span id="previewFilesize" class="muted-text"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="clearFileBtn">Choose Another Image</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="client-error alert alert-danger hidden" id="clientError" role="alert"></div>
+
+        <div class="scan-progress hidden" id="scanProgress">
+          <div class="progress-steps">
+            <span class="p-step active">1. OpenCV QR Decode</span>
+            <span class="p-step">2. SSRF Guard</span>
+            <span class="p-step">3. Threat Intel APIs</span>
+            <span class="p-step">4. TLS &amp; Headers</span>
+          </div>
+          <div class="progress-track"><div class="progress-bar-indeterminate"></div></div>
+        </div>
+
+        <div class="scanner-actions">
+          <button type="submit" class="btn btn-primary btn-lg" id="scanSubmitBtn">
+            Decode &amp; Investigate QR Code
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Camera Panel -->
+    <div class="mode-panel hidden" id="modePanelCamera">
+      <div class="camera-box">
+        <div class="camera-viewport">
+          <video id="cameraVideo" playsinline muted class="camera-video"></video>
+          <div class="camera-reticle" aria-hidden="true"></div>
+          <canvas id="cameraCanvas" class="hidden"></canvas>
+        </div>
+        <div class="camera-controls">
+          <button type="button" class="btn btn-primary" id="startCameraBtn">Start Camera</button>
+          <button type="button" class="btn btn-secondary hidden" id="stopCameraBtn">Stop Camera</button>
+          <span class="muted-text" id="cameraStatus">Camera inactive. Permission is requested only when started.</span>
+        </div>
+        <div class="camera-decoded hidden" id="cameraDecodedBox">
+          <span class="eyebrow">Decoded QR Payload (Inert Text &mdash; Not Opened)</span>
+          <code id="cameraDecodedText" class="extracted-code"></code>
+          <div class="camera-decoded-actions">
+            <button type="button" class="btn btn-primary" id="investigateCameraBtn">
+              Investigate Destination
+            </button>
+            <button type="button" class="btn btn-secondary" id="rescanCameraBtn">
+              Resume Camera
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="safety-banner">
+      <strong>Safety Guarantee:</strong> Images are decoded in memory with zero permanent disk storage.
+      Decoded destinations are never visited by your browser automatically.
+    </div>
+  </section>
+
+  <aside class="glass-card scanner-sidebar">
+    <h3>Investigation Pipeline</h3>
+    <ul class="checklist">
+      <li>
+        <strong>1. OpenCV In-Memory Extraction</strong>
+        <span>Detects URLs, Wi-Fi payloads, contact cards, phone URIs, or malformed strings.</span>
+      </li>
+      <li>
+        <strong>2. SSRF &amp; DNS Rebinding Guard</strong>
+        <span>Blocks private IPs, localhost, loopback, and cloud metadata addresses before outbound checks.</span>
+      </li>
+      <li>
+        <strong>3. Live Threat Intelligence</strong>
+        <span>Queries Google Web Risk &amp; abuse.ch URLhaus independently when configured.</span>
+      </li>
+      <li>
+        <strong>4. Website Security Posture</strong>
+        <span>Inspects HTTPS, TLS version, certificate validity, security headers, redirects, and RDAP info.</span>
+      </li>
+    </ul>
+
+    <div class="risk-legend">
+      <h4>Threat Risk Bands (0&ndash;100)</h4>
+      <div class="legend-row"><span class="badge badge-green">0&ndash;19</span><span>Low</span></div>
+      <div class="legend-row"><span class="badge badge-info">20&ndash;39</span><span>Guarded</span></div>
+      <div class="legend-row"><span class="badge badge-yellow">40&ndash;59</span><span>Moderate</span></div>
+      <div class="legend-row"><span class="badge badge-red">60&ndash;79</span><span>High</span></div>
+      <div class="legend-row"><span class="badge badge-red">80&ndash;100</span><span>Critical</span></div>
+    </div>
+  </aside>
+</div>
+{% endblock %}

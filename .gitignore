@@ -1,0 +1,19 @@
+# Environment variables (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+.env.txt
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local SQLite database runtime files
+database/*.db
+database/*.db-journal
+database/*.db-wal
+database/*.db-shm
