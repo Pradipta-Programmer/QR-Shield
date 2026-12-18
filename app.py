@@ -21,10 +21,12 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 from database.db import (
     DEFAULT_DB_PATH,
+    check_db_health,
     clear_all_scans,
     delete_scan,
     get_all_scans,
@@ -63,20 +65,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     _load_environment()
 
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
     env_secret = os.environ.get("QR_SHIELD_SECRET", "").strip()
     app.config["SECRET_KEY"] = env_secret or secrets.token_hex(32)
+    app.config["DEBUG"] = False
+    app.config["PROPAGATE_EXCEPTIONS"] = False
     app.config["MAX_CONTENT_LENGTH"] = MAX_FILE_SIZE_BYTES
-    app.config["DATABASE_PATH"] = Path(
-        os.environ.get("QR_SHIELD_DB", str(DEFAULT_DB_PATH))
-    )
+    configured_db = os.environ.get("QR_SHIELD_DB", "").strip()
+    app.config["DATABASE_PATH"] = Path(configured_db or str(DEFAULT_DB_PATH))
     app.config["ENABLE_NETWORK_INTEL"] = True
     app.config["ENABLE_CSRF"] = True
 
-    # Secure session cookie hardening
+    # Secure session cookie hardening (enabled over HTTPS or on Render)
+    is_https_env = (
+        os.environ.get("QR_SHIELD_HTTPS", "0") == "1"
+        or os.environ.get("RENDER", "").lower() == "true"
+    )
     app.config["SESSION_COOKIE_NAME"] = "qr_shield_sid"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = os.environ.get("QR_SHIELD_HTTPS", "0") == "1"
+    app.config["SESSION_COOKIE_SECURE"] = is_https_env
 
     if test_config:
         app.config.update(test_config)
@@ -218,6 +226,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 message="The requested page or scan report does not exist or is not accessible.",
             ),
             404,
+        )
+
+    @app.errorhandler(500)
+    def handle_internal_error(_error):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "An internal server error occurred."}), 500
+        return (
+            render_template(
+                "error.html",
+                active_page="",
+                status_code=500,
+                title="Unexpected Server Error",
+                message="An unexpected error occurred while processing your request. Please try again.",
+            ),
+            500,
         )
 
     # ------------------------------------------------------------------
@@ -604,7 +627,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.route("/api/health")
     def api_health():
-        return jsonify({"status": "ok", "formula_version": FORMULA_VERSION})
+        db_ok = check_db_health(app.config["DATABASE_PATH"])
+        status_code = 200 if db_ok else 503
+        return (
+            jsonify(
+                {
+                    "status": "ok" if db_ok else "degraded",
+                    "database": "ok" if db_ok else "unavailable",
+                    "formula_version": FORMULA_VERSION,
+                }
+            ),
+            status_code,
+        )
 
     @app.route("/api/dashboard")
     def api_dashboard():
@@ -714,4 +748,5 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0" if os.environ.get("PORT") else "127.0.0.1", port=port, debug=False)

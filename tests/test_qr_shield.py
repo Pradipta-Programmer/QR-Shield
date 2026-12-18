@@ -483,3 +483,54 @@ def test_dual_risk_engine_scoring_incomplete_and_deduplication():
     assert rpt_crit["score"] == 90  # 75 + 15 corroboration
     # Technical posture remains 100 even when domain is malicious!
     assert rpt_crit["posture_score"] == 100
+
+
+def test_production_health_proxy_and_sqlite_persistence(tmp_path: Path, monkeypatch):
+    custom_db = tmp_path / "persistent_mount" / "qr_shield.db"
+    monkeypatch.setenv("QR_SHIELD_DB", str(custom_db))
+    monkeypatch.setenv("QR_SHIELD_SECRET", "prod-test-signing-secret")
+    monkeypatch.setenv("RENDER", "true")
+
+    app1 = create_app({"ENABLE_NETWORK_INTEL": False})
+    assert app1.debug is False
+    assert app1.config["SESSION_COOKIE_SECURE"] is True
+    assert custom_db.exists()
+
+    # Verify WAL mode is active
+    with sqlite3.connect(str(custom_db)) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert mode.lower() == "wal"
+
+    with app1.test_client() as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.get_json()["database"] == "ok"
+
+        # Simulate Render reverse-proxy HTTPS headers
+        dash = client.get(
+            "/dashboard",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "qr-shield.onrender.com"},
+        )
+        assert dash.status_code == 200
+        set_cookie = dash.headers.get("Set-Cookie", "")
+        assert "HttpOnly" in set_cookie
+        assert "Secure" in set_cookie
+
+        csrf = get_csrf(client, "/investigate")
+        r = client.post(
+            "/investigate",
+            data={"csrf_token": csrf, "target_url": "https://example.com/"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 302
+        scan_id = int(r.headers["Location"].rsplit("/", 1)[-1])
+
+        # Re-instantiate app (simulates Gunicorn restart) with same DB + secret
+        app2 = create_app({"ENABLE_NETWORK_INTEL": False})
+        with app2.test_client() as client2:
+            # Copy session cookie from client into client2
+            cookie_val = client.get_cookie("qr_shield_sid")
+            assert cookie_val is not None
+            client2.set_cookie("qr_shield_sid", cookie_val.value)
+            assert client2.get(f"/results/{scan_id}").status_code == 200
+

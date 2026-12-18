@@ -29,9 +29,10 @@ VALID_RISK_BANDS = {
 
 
 def _connect(db_path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -47,6 +48,8 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
     """Create tables and perform non-destructive schema migrations."""
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with _connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -718,3 +721,13 @@ def set_cached_provider_result(
             (cache_key, provider, json.dumps(result), expires_at),
         )
         conn.commit()
+
+
+def check_db_health(db_path: Path | str) -> bool:
+    """Verify SQLite database read/write readiness without exposing file paths."""
+    try:
+        with _connect(db_path) as conn:
+            row = conn.execute("SELECT 1").fetchone()
+            return row is not None and row[0] == 1
+    except sqlite3.Error:
+        return False
